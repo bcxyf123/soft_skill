@@ -1,0 +1,49 @@
+/home/comp/csyfxu/projects/soft_skill/trl/generation/__init__.py:22: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+/home/comp/csyfxu/projects/soft_skill/trl/generation/vllm_client.py:40: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+/home/comp/csyfxu/projects/soft_skill/trl/generation/vllm_generation.py:37: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+`torch_dtype` is deprecated! Use `dtype` instead!
+Some weights of Qwen2ForSequenceClassification were not initialized from the model checkpoint at Qwen/Qwen2.5-1.5B-Instruct and are newly initialized: ['score.weight']
+You should probably TRAIN this model on a down-stream task to be able to use it for predictions and inference.
+You passed `model_init_kwargs` to the `GRPOConfig`, but your model is already instantiated. The `model_init_kwargs` will be ignored.
+Detected kernel version 5.4.17, which is below the recommended minimum of 5.5.0; this can cause the process to hang. It is recommended to upgrade the kernel to the minimum version or higher.
+/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/peft/peft_model.py:2219: UserWarning: Position ids are not supported for parameter efficient tuning. Ignoring position ids.
+  warnings.warn(
+Traceback (most recent call last):
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 124, in <module>
+    main()
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 115, in main
+    trainer.evaluate()
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 4489, in evaluate
+    output = eval_loop(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 4685, in evaluation_loop
+    losses, logits, labels = self.prediction_step(model, inputs, prediction_loss_only, ignore_keys=ignore_keys)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 2459, in prediction_step
+    inputs = self._prepare_inputs(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/extras/profiling.py", line 202, in wrapper
+    return func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1122, in _prepare_inputs
+    inputs = self._generate_and_score_completions(generation_batch)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 282, in _generate_and_score_completions
+    output = super()._generate_and_score_completions(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1961, in _generate_and_score_completions
+    rewards_per_func = self._calculate_rewards(inputs, prompts, completions, completion_ids_list)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 325, in _calculate_rewards
+    q_phi_logits = self._compute_q_phi_logits(inputs, prompts, completions).to(rewards_per_func.device)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 313, in _compute_q_phi_logits
+    q_phi_output = self.q_phi_model(**q_phi_inputs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/generic.py", line 918, in wrapper
+    output = func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/modeling_layers.py", line 142, in forward
+    raise ValueError("Cannot handle batch sizes > 1 if no padding token is defined.")
+ValueError: Cannot handle batch sizes > 1 if no padding token is defined.

@@ -1,0 +1,47 @@
+[
+  {
+    "name": "strict_final_answer",
+    "task_name": "gsm8k",
+    "prediction_text": "We compute step by step. The answer is 42.",
+    "gold_answer": "42",
+    "expected_extracted_answer": "42",
+    "expected_is_correct": true,
+    "expected_is_parse_failed": false
+  },
+  {
+    "name": "hash_marker_answer",
+    "task_name": "gsm8k",
+    "prediction_text": "Reasoning trace follows.\n#### 1,234",
+    "gold_answer": "1,234",
+    "expected_extracted_answer": "1,234",
+    "expected_is_correct": true,
+    "expected_is_parse_failed": false
+  },
+  {
+    "name": "multiline_final_answer",
+    "task_name": "gsm8k",
+    "prediction_text": "First compute the subtotal.\nThen add the remainder.\nFinal answer: 3/5",
+    "gold_answer": "3/5",
+    "expected_extracted_answer": "3/5",
+    "expected_is_correct": true,
+    "expected_is_parse_failed": false
+  },
+  {
+    "name": "parse_failure_plain_prose",
+    "task_name": "gsm8k",
+    "prediction_text": "   \n  ",
+    "gold_answer": "17",
+    "expected_extracted_answer": null,
+    "expected_is_correct": false,
+    "expected_is_parse_failed": true
+  },
+  {
+    "name": "equivalent_numeric_formatting",
+    "task_name": "gsm8k",
+    "prediction_text": "The answer is 42.",
+    "gold_answer": "42.",
+    "expected_extracted_answer": "42",
+    "expected_is_correct": true,
+    "expected_is_parse_failed": false
+  }
+]

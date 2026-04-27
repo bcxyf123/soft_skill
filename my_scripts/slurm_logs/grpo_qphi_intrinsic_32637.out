@@ -1,0 +1,6 @@
+[Mon Apr 27 10:54:55 HKT 2026] starting q_phi intrinsic GRPO
+node=gpu27 cuda_visible_devices=1
+output_dir=/home/comp/csyfxu/projects/soft_skill/recipe_runs/grpo_qphi_intrinsic_prefix_pool_qwen2p5_1p5b/output
+model=Qwen/Qwen2.5-1.5B-Instruct q_phi=Qwen/Qwen2.5-1.5B-Instruct
+prefixes_per_prompt=2 num_generations=4 num_generations_eval=1
+intrinsic_reward_weight=0.1 intrinsic_reward_success_only=false

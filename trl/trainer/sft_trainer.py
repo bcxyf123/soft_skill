@@ -1282,9 +1282,10 @@ class SFTTrainer(_BaseTrainer):
                 per_token_entropy = entropy_from_logits(outputs.logits)
                 # When using Prompt Tuning, skip the virtual tokens in logits before entropy computation, since they
                 # do not correspond to actual input tokens.
+                unwrapped_model = self.accelerator.unwrap_model(model)
                 if (
                     self.num_virtual_tokens > 0
-                    and model.peft_config[model.active_adapter].peft_type != PeftType.PREFIX_TUNING
+                    and unwrapped_model.peft_config[unwrapped_model.active_adapter].peft_type != PeftType.PREFIX_TUNING
                 ):
                     per_token_entropy = per_token_entropy[:, self.num_virtual_tokens :]
                 if "attention_mask" in inputs:
@@ -1334,9 +1335,10 @@ class SFTTrainer(_BaseTrainer):
                     shift_labels = labels[..., 1:].contiguous()
 
                 # Prompt Tuning and P-Tuning output logits for virtual tokens but Prefix-Tuning does not.
+                unwrapped_model = self.accelerator.unwrap_model(model)
                 if (
                     self.num_virtual_tokens > 0
-                    and model.peft_config[model.active_adapter].peft_type != PeftType.PREFIX_TUNING
+                    and unwrapped_model.peft_config[unwrapped_model.active_adapter].peft_type != PeftType.PREFIX_TUNING
                 ):
                     shift_logits = shift_logits[:, self.num_virtual_tokens :, :]
 

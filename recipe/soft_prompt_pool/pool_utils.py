@@ -2,7 +2,7 @@ import json
 import random
 from pathlib import Path
 
-from peft import PromptTuningConfig, get_peft_model
+from peft import PeftModel, PromptTuningConfig, get_peft_model
 
 
 def initialize_prompt_pool(model, peft_config, pool_size, adapter_name_prefix):
@@ -52,10 +52,29 @@ def save_prompt_pool(model, output_dir, manifest):
     model.save_pretrained(str(output_dir), selected_adapters=manifest["adapter_names"])
 
 
+def read_prompt_pool_manifest(checkpoint_dir):
+    checkpoint_dir = Path(checkpoint_dir)
+    return json.loads((checkpoint_dir / "manifest.json").read_text())
+
+
 def load_prompt_pool(model, checkpoint_dir):
     checkpoint_dir = Path(checkpoint_dir)
-    manifest = json.loads((checkpoint_dir / "manifest.json").read_text())
+    manifest = read_prompt_pool_manifest(checkpoint_dir)
     adapter_names = manifest["adapter_names"]
     for adapter_name in adapter_names[1:]:
         model.load_adapter(str(checkpoint_dir / adapter_name), adapter_name)
     return manifest
+
+
+def load_prompt_pool_for_inference(model, checkpoint_dir):
+    checkpoint_dir = Path(checkpoint_dir)
+    manifest = read_prompt_pool_manifest(checkpoint_dir)
+    adapter_names = manifest["adapter_names"]
+    pooled_model = PeftModel.from_pretrained(
+        model,
+        str(checkpoint_dir / adapter_names[0]),
+        adapter_name=adapter_names[0],
+        is_trainable=False,
+    )
+    load_prompt_pool(pooled_model, checkpoint_dir)
+    return pooled_model, manifest

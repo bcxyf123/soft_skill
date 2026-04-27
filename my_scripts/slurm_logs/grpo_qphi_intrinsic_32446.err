@@ -1,0 +1,161 @@
+/home/comp/csyfxu/projects/soft_skill/trl/generation/__init__.py:22: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+/home/comp/csyfxu/projects/soft_skill/trl/generation/vllm_client.py:40: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+/home/comp/csyfxu/projects/soft_skill/trl/generation/vllm_generation.py:37: UserWarning: TRL currently supports vLLM versions from 0.10.2 to 0.17.1. You have version 0.10.1.1 installed. We recommend installing a supported version to avoid compatibility issues.
+  if is_vllm_available():
+`torch_dtype` is deprecated! Use `dtype` instead!
+Some weights of Qwen2ForSequenceClassification were not initialized from the model checkpoint at Qwen/Qwen2.5-1.5B-Instruct and are newly initialized: ['score.weight']
+You should probably TRAIN this model on a down-stream task to be able to use it for predictions and inference.
+You passed `model_init_kwargs` to the `GRPOConfig`, but your model is already instantiated. The `model_init_kwargs` will be ignored.
+Detected kernel version 5.4.17, which is below the recommended minimum of 5.5.0; this can cause the process to hang. It is recommended to upgrade the kernel to the minimum version or higher.
+/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/peft/peft_model.py:2219: UserWarning: Position ids are not supported for parameter efficient tuning. Ignoring position ids.
+  warnings.warn(
+  0%|          | 0/16 [00:00<?, ?it/s] 12%|█▎        | 2/16 [00:25<03:01, 12.95s/it] 19%|█▉        | 3/16 [01:16<06:13, 28.75s/it] 25%|██▌       | 4/16 [02:13<07:49, 39.14s/it] 31%|███▏      | 5/16 [03:05<07:59, 43.63s/it] 38%|███▊      | 6/16 [03:29<06:10, 37.02s/it] 44%|████▍     | 7/16 [04:25<06:30, 43.40s/it] 50%|█████     | 8/16 [05:22<06:20, 47.52s/it] 56%|█████▋    | 9/16 [06:19<05:53, 50.51s/it] 62%|██████▎   | 10/16 [07:16<05:14, 52.42s/it] 69%|██████▉   | 11/16 [08:13<04:28, 53.79s/it] 75%|███████▌  | 12/16 [09:08<03:37, 54.28s/it] 81%|████████▏ | 13/16 [09:29<02:12, 44.22s/it] 88%|████████▊ | 14/16 [10:27<01:36, 48.33s/it] 94%|█████████▍| 15/16 [11:23<00:50, 50.70s/it]100%|██████████| 16/16 [12:16<00:00, 51.26s/it]wandb: [wandb.login()] Loaded credentials for https://api.wandb.ai from /home/comp/csyfxu/.netrc.
+wandb: Currently logged in as: 18326227132 to https://api.wandb.ai. Use `wandb login --relogin` to force relogin
+wandb: setting up run gliffrvq
+wandb: Tracking run with wandb version 0.26.0
+wandb: Run data is saved locally in /home/comp/csyfxu/projects/soft_skill/wandb/run-20260425_223341-gliffrvq
+wandb: Run `wandb offline` to turn off syncing.
+wandb: Syncing run grpo_qphi_intrinsic_p2_g4
+wandb: ⭐️ View project at https://wandb.ai/18326227132/soft_prompt_pool_grpo
+wandb: 🚀 View run at https://wandb.ai/18326227132/soft_prompt_pool_grpo/runs/gliffrvq
+wandb: Detected [openai] in use.
+wandb: Use W&B Weave for improved LLM call tracing. Install Weave with `pip install weave` then add `import weave` to the top of your script.
+wandb: For more information, check out the docs at: https://weave-docs.wandb.ai
+100%|██████████| 16/16 [12:25<00:00, 46.62s/it]
+The tokenizer has new PAD/BOS/EOS tokens that differ from the model config and generation config. The model config and generation config were aligned accordingly, being updated with the tokenizer's values. Updated tokens: {'bos_token_id': None, 'pad_token_id': 151643}.
+  0%|          | 0/300 [00:00<?, ?it/s]/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/peft/peft_model.py:2219: UserWarning: Position ids are not supported for parameter efficient tuning. Ignoring position ids.
+  warnings.warn(
+Traceback (most recent call last):
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 129, in <module>
+    main()
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 123, in main
+    trainer.train()
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 2325, in train
+    return inner_training_loop(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 2674, in _inner_training_loop
+    tr_loss_step = self.training_step(model, inputs, num_items_in_batch)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1084, in training_step
+    output = super().training_step(model, inputs, num_items_in_batch)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 4014, in training_step
+    inputs = self._prepare_inputs(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/extras/profiling.py", line 202, in wrapper
+    return func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1113, in _prepare_inputs
+    generation_batch = self._generate_and_score_completions(generation_batch)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 282, in _generate_and_score_completions
+    output = super()._generate_and_score_completions(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1961, in _generate_and_score_completions
+    rewards_per_func = self._calculate_rewards(inputs, prompts, completions, completion_ids_list)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 325, in _calculate_rewards
+    q_phi_logits = self._compute_q_phi_logits(inputs, prompts, completions).to(rewards_per_func.device)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 313, in _compute_q_phi_logits
+    q_phi_output = self.q_phi_model(**q_phi_inputs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/generic.py", line 918, in wrapper
+    output = func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/modeling_layers.py", line 124, in forward
+    transformer_outputs: BaseModelOutputWithPast = getattr(self, self.base_model_prefix)(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/generic.py", line 1072, in wrapper
+    outputs = func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 384, in forward
+    hidden_states = decoder_layer(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/modeling_layers.py", line 94, in __call__
+    return super().__call__(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 234, in forward
+    hidden_states, _ = self.self_attn(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 158, in forward
+    query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 79, in apply_rotary_pos_emb
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 172.00 MiB. GPU 0 has a total capacity of 79.25 GiB of which 83.94 MiB is free. Including non-PyTorch memory, this process has 79.16 GiB memory in use. Of the allocated memory 78.48 GiB is allocated by PyTorch, and 187.15 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)
+Traceback (most recent call last):
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 196, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/runpy.py", line 86, in _run_code
+    exec(code, run_globals)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 129, in <module>
+    main()
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/main_grpo_prefix_pool.py", line 123, in main
+    trainer.train()
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 2325, in train
+    return inner_training_loop(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 2674, in _inner_training_loop
+    tr_loss_step = self.training_step(model, inputs, num_items_in_batch)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1084, in training_step
+    output = super().training_step(model, inputs, num_items_in_batch)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/trainer.py", line 4014, in training_step
+    inputs = self._prepare_inputs(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/extras/profiling.py", line 202, in wrapper
+    return func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1113, in _prepare_inputs
+    generation_batch = self._generate_and_score_completions(generation_batch)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 282, in _generate_and_score_completions
+    output = super()._generate_and_score_completions(inputs)
+  File "/home/comp/csyfxu/projects/soft_skill/trl/trainer/grpo_trainer.py", line 1961, in _generate_and_score_completions
+    rewards_per_func = self._calculate_rewards(inputs, prompts, completions, completion_ids_list)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 325, in _calculate_rewards
+    q_phi_logits = self._compute_q_phi_logits(inputs, prompts, completions).to(rewards_per_func.device)
+  File "/home/comp/csyfxu/projects/soft_skill/recipe/soft_prompt_pool/grpo_pool_trainer.py", line 313, in _compute_q_phi_logits
+    q_phi_output = self.q_phi_model(**q_phi_inputs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/generic.py", line 918, in wrapper
+    output = func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/modeling_layers.py", line 124, in forward
+    transformer_outputs: BaseModelOutputWithPast = getattr(self, self.base_model_prefix)(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/generic.py", line 1072, in wrapper
+    outputs = func(self, *args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 384, in forward
+    hidden_states = decoder_layer(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/modeling_layers.py", line 94, in __call__
+    return super().__call__(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 234, in forward
+    hidden_states, _ = self.self_attn(
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1751, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1762, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 158, in forward
+    query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
+  File "/home/comp/csyfxu/anaconda3/envs/lighteval-vllm/lib/python3.10/site-packages/transformers/models/qwen2/modeling_qwen2.py", line 79, in apply_rotary_pos_emb
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 172.00 MiB. GPU 0 has a total capacity of 79.25 GiB of which 83.94 MiB is free. Including non-PyTorch memory, this process has 79.16 GiB memory in use. Of the allocated memory 78.48 GiB is allocated by PyTorch, and 187.15 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)
