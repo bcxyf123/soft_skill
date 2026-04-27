@@ -150,6 +150,9 @@ uv.lock
 # AI agent generated artifacts
 /.agents/skills
 /.claude/skills
+/.codex
+/.codex/
+skills-lock.json
 
 recipe_runs/
 
