@@ -155,6 +155,10 @@ uv.lock
 skills-lock.json
 
 recipe_runs/
+my_scripts/
+.autodl/
+.env-export/
+lighteval-vllm-env-export.tar.gz
 
 
 tmp.md
