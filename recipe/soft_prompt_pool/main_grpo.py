@@ -48,6 +48,11 @@ def build_parser():
     parser.add_argument("--max-steps", type=int, default=10)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--beta", type=float, default=0.0)
+    parser.add_argument(
+        "--loss-type",
+        choices=["grpo", "dapo", "bnpo", "dr_grpo", "cispo", "sapo", "luspo", "vespo"],
+        default="grpo",
+    )
     parser.add_argument("--q-phi-model-name-or-path")
     parser.add_argument("--q-phi-tokenizer-name-or-path")
     parser.add_argument("--q-phi-learning-rate", type=float, default=0.0)
@@ -117,6 +122,7 @@ def build_grpo_config(args):
         temperature=args.temperature,
         top_p=args.top_p,
         beta=args.beta,
+        loss_type=args.loss_type,
         log_completions=args.log_completions,
         sync_ref_model=False,
         remove_unused_columns=False,
