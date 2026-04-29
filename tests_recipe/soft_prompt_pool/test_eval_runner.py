@@ -130,8 +130,8 @@ class FakeVLLMGeneration:
 
 
 class FakeVLLMRequestOutput:
-    def __init__(self, text, token_ids):
-        self.outputs = [FakeVLLMGeneration(text, token_ids)]
+    def __init__(self, outputs):
+        self.outputs = outputs
 
 
 class FakeSamplingParams:
@@ -154,10 +154,14 @@ class FakeVLLM:
             }
         )
         outputs = []
+        n = sampling_params.kwargs.get("n", 1) if sampling_params is not None else 1
         for index in range(len(prompts)):
-            text = self.texts[self.offset + index]
-            outputs.append(FakeVLLMRequestOutput(text, list(range(index + 1))))
-        self.offset += len(prompts)
+            generated_outputs = []
+            for output_index in range(n):
+                text = self.texts[self.offset + index * n + output_index]
+                generated_outputs.append(FakeVLLMGeneration(text, list(range(index + output_index + 1))))
+            outputs.append(FakeVLLMRequestOutput(generated_outputs))
+        self.offset += len(prompts) * n
         return outputs
 
 
@@ -269,11 +273,12 @@ def test_runner_uses_vllm_text_generation_in_base_mode(tmp_path, monkeypatch):
     )
 
     assert runner.model is None
-    assert len(fake_vllm.calls) == 2
+    assert len(fake_vllm.calls) == 1
     assert fake_vllm.calls[0]["prompts"] == [
         "hello world Let's think step by step and output the final answer after ###."
     ]
     assert fake_vllm.calls[0]["sampling_params"].kwargs["max_tokens"] == 4
+    assert fake_vllm.calls[0]["sampling_params"].kwargs["n"] == 1
     assert fake_vllm.calls[0]["sampling_params"].kwargs["top_k"] == -1
     assert fake_vllm.calls[0]["sampling_params"].kwargs["repetition_penalty"] == 1.0
     assert [item["prediction_text"] for item in result["example_results"][0]["rollout_results"]] == [
@@ -315,6 +320,7 @@ def test_runner_passes_vllm_sampling_controls(tmp_path, monkeypatch):
     assert kwargs["top_p"] == 0.8
     assert kwargs["top_k"] == 20
     assert kwargs["repetition_penalty"] == 1.1
+    assert kwargs["n"] == 2
 
 
 def test_runner_loads_prompt_pool_checkpoint_and_switches_adapters_in_single_prompt_mode(tmp_path, monkeypatch):
@@ -389,6 +395,47 @@ def test_runner_uses_vllm_prompt_embeds_in_single_prompt_mode(tmp_path, monkeypa
     assert result["example_results"][0]["prediction_text"] == "\\boxed{42}"
 
 
+def test_prompt_pool_rollout_eval_batches_prompt_ids_in_one_vllm_call(tmp_path, monkeypatch):
+    eval_runner = load_eval_runner_module()
+    model_dir = build_tiny_model_dir(tmp_path)
+    checkpoint_dir, adapter_names = build_tiny_prompt_pool_checkpoint(tmp_path, model_dir)
+    fake_vllm = FakeVLLM(["\\boxed{42}", "\\boxed{42}", "not boxed", "not boxed"])
+    runner = eval_runner.SoftPromptPoolEvalRunner(
+        base_model_path=str(model_dir),
+        prompt_pool_checkpoint_path=str(checkpoint_dir),
+        backend="vllm",
+        max_new_tokens=4,
+        temperature=0.7,
+        num_rollouts_per_example=4,
+    )
+    monkeypatch.setattr(runner, "_load_vllm_runtime", lambda: (fake_vllm, FakeSamplingParams))
+
+    result = runner.run_prompt_pool_rollout_eval(
+        [
+            {
+                "example_id": "gsm8k-test-0",
+                "question": "question ?",
+                "gold_answer": "42",
+                "metadata": {},
+            }
+        ],
+        prompt_ids=adapter_names,
+        rollouts_per_prompt=2,
+    )
+
+    assert len(fake_vllm.calls) == 1
+    assert len(fake_vllm.calls[0]["prompts"]) == 2
+    assert fake_vllm.calls[0]["sampling_params"].kwargs["n"] == 2
+    rollout_results = result["example_results"][0]["rollout_results"]
+    assert [item["prompt_id"] for item in rollout_results] == [
+        adapter_names[0],
+        adapter_names[0],
+        adapter_names[1],
+        adapter_names[1],
+    ]
+    assert [item["rollout_index"] for item in rollout_results] == [0, 1, 0, 1]
+
+
 def test_base_eval_batches_multiple_examples_into_one_generate_call(tmp_path, monkeypatch):
     eval_runner = load_eval_runner_module()
     model_dir = build_tiny_model_dir(tmp_path)
@@ -444,6 +491,19 @@ def test_base_real_generation_trace_includes_prompt_and_output_text(tmp_path):
     assert "Let's think step by step and output the final answer after ###." in trace["prompt_text"]
     assert isinstance(trace["prediction_text"], str)
     assert trace["output_tokens"] >= 1
+
+
+def test_gpqa_prompt_is_used_without_math_suffix():
+    eval_runner = load_eval_runner_module()
+    runner = eval_runner.SoftPromptPoolEvalRunner(base_model_path="base")
+    example = {
+        "example_id": "gpqa-test-0",
+        "question": "Answer the following multiple choice question.\n\nQuestion?\n\nA) one\nB) two\nC) three\nD) four",
+        "gold_answer": "C",
+        "metadata": {},
+    }
+
+    assert runner._build_user_prompt(example) == example["question"]
 
 
 def test_single_prompt_real_generation_trace_includes_requested_adapter(tmp_path):

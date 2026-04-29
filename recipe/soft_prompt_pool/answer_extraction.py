@@ -91,7 +91,7 @@ def _extract_lighteval_targets(text, include_latex):
 
 
 def grade_with_lighteval(task_name, prediction_text, gold_answer):
-    if task_name not in {"gsm8k", "math", "math500"}:
+    if task_name not in {"gsm8k", "math", "math500", "minerva_math"}:
         return None
 
     extracted_predictions = _extract_lighteval_targets(prediction_text, include_latex=True)
@@ -194,7 +194,24 @@ LM_EVAL_EXTRACTORS = {
     "gsm8k": _extract_gsm8k_with_lm_eval,
     "math": _extract_math_with_lm_eval,
     "math500": _extract_math_with_lm_eval,
+    "minerva_math": _extract_math_with_lm_eval,
 }
+
+
+def _extract_gpqa_answer(text):
+    answer_matches = re.findall(r"answer\s*:\s*\$?\s*([ABCD])\b", text, re.IGNORECASE)
+    if answer_matches:
+        return answer_matches[-1].upper()
+
+    choice_matches = re.findall(r"(?:^|\n)\s*(?:\(?([ABCD])\)?(?:[.)])?)\s*$", text, re.IGNORECASE)
+    if choice_matches:
+        return choice_matches[-1].upper()
+
+    trailing_matches = re.findall(r"\b([ABCD])\b", text.strip()[-80:])
+    if trailing_matches:
+        return trailing_matches[-1].upper()
+
+    return None
 
 
 def _looks_like_reasoning_trace(text):
@@ -223,10 +240,19 @@ def _normalize_math_answer(text):
     return candidate.strip().rstrip(".")
 
 
+def _normalize_gpqa_answer(text):
+    candidate = _extract_gpqa_answer(text)
+    if candidate is None:
+        return ""
+    return candidate
+
+
 LM_EVAL_NORMALIZERS = {
     "gsm8k": _normalize_gsm8k_answer,
     "math": _normalize_math_answer,
     "math500": _normalize_math_answer,
+    "minerva_math": _normalize_math_answer,
+    "gpqa": _normalize_gpqa_answer,
 }
 
 
@@ -272,8 +298,10 @@ def extract_final_answer(task_name, text):
 
     if task_name == "gsm8k":
         return _extract_gsm8k_fallback(text)
-    if task_name in {"math", "math500"}:
+    if task_name in {"math", "math500", "minerva_math"}:
         return _extract_math_fallback(text)
+    if task_name == "gpqa":
+        return _extract_gpqa_answer(text)
     return _extract_gsm8k_fallback(text)
 
 

@@ -1,4 +1,5 @@
 import importlib
+import random
 
 from datasets import load_dataset
 
@@ -38,7 +39,10 @@ def _normalize_math_gold_answer(text):
             unboxed = remove_boxed(boxed)
             if unboxed != "[invalidanswer]":
                 return unboxed.strip()
-    return _extract_boxed_answer(text)
+    boxed = _extract_boxed_answer(text)
+    if boxed.startswith("\\boxed{") and boxed.endswith("}"):
+        return boxed[len("\\boxed{") : -1].strip()
+    return boxed
 
 
 def normalize_gsm8k_example(raw_example, index, split):
@@ -88,6 +92,52 @@ def normalize_math500_example(raw_example, index, split):
     }
 
 
+def normalize_minerva_math_example(raw_example, index, split):
+    metadata = {}
+    if "type" in raw_example and raw_example["type"] is not None:
+        metadata["type"] = raw_example["type"]
+    if "idx" in raw_example and raw_example["idx"] is not None:
+        metadata["idx"] = raw_example["idx"]
+
+    return {
+        "example_id": f"minerva_math-{split}-{index}",
+        "question": raw_example["problem"],
+        "gold_answer": _normalize_math_gold_answer(raw_example["solution"]),
+        "metadata": metadata,
+    }
+
+
+def normalize_gpqa_example(raw_example, index, split):
+    gold_index = random.Random(index).randrange(4)
+    choices = [
+        raw_example["Incorrect Answer 1"].strip(),
+        raw_example["Incorrect Answer 2"].strip(),
+        raw_example["Incorrect Answer 3"].strip(),
+    ]
+    choices.insert(gold_index, raw_example["Correct Answer"].strip())
+    labels = ["A", "B", "C", "D"]
+    choice_text = "\n".join(f"{label}) {choice}" for label, choice in zip(labels, choices))
+    instruction = (
+        "Answer the following multiple choice question. The last line of your response should be of the following "
+        "format: 'Answer: $LETTER' (without quotes) where LETTER is one of ABCD. Think step by step before answering."
+    )
+    metadata = {
+        "choices": dict(zip(labels, choices)),
+        "subset": "gpqa_diamond",
+    }
+    if "High-level domain" in raw_example and raw_example["High-level domain"] is not None:
+        metadata["high_level_domain"] = raw_example["High-level domain"]
+    if "Subdomain" in raw_example and raw_example["Subdomain"] is not None:
+        metadata["subdomain"] = raw_example["Subdomain"]
+
+    return {
+        "example_id": f"gpqa-{split}-{index}",
+        "question": f"{instruction}\n\n{raw_example['Question'].strip()}\n\n{choice_text}",
+        "gold_answer": labels[gold_index],
+        "metadata": metadata,
+    }
+
+
 def load_task(task_name, split="test", limit=None):
     if task_name == "gsm8k":
         dataset = load_dataset("openai/gsm8k", "main", split=split)
@@ -98,6 +148,15 @@ def load_task(task_name, split="test", limit=None):
     elif task_name == "math500":
         dataset = load_dataset("HuggingFaceH4/MATH-500", split=split)
         examples = [normalize_math500_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
+    elif task_name == "minerva_math":
+        dataset = load_dataset("svc-huggingface/minerva-math", split=split)
+        examples = [
+            normalize_minerva_math_example(raw_example, index, split) for index, raw_example in enumerate(dataset)
+        ]
+    elif task_name == "gpqa":
+        dataset_split = "train" if split == "test" else split
+        dataset = load_dataset("Idavidrein/gpqa", "gpqa_diamond", split=dataset_split, token=True)
+        examples = [normalize_gpqa_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
     else:
         raise ValueError(f"Unsupported task name: {task_name}")
 

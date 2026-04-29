@@ -57,6 +57,18 @@ def test_extract_final_answer_reuses_benchmark_logic_for_math500(monkeypatch):
     assert answer_extraction.extract_final_answer("math500", "We conclude \\boxed{29}.") == "\\boxed{29}"
 
 
+def test_extract_final_answer_reuses_benchmark_logic_for_minerva_math(monkeypatch):
+    answer_extraction = load_answer_extraction_module()
+
+    monkeypatch.setattr(
+        answer_extraction,
+        "_extract_with_benchmark_logic",
+        lambda task_name, text: "\\boxed{31}" if task_name == "minerva_math" else None,
+    )
+
+    assert answer_extraction.extract_final_answer("minerva_math", "We conclude \\boxed{31}.") == "\\boxed{31}"
+
+
 def test_extract_final_answer_falls_back_to_local_parsing_when_benchmark_logic_missing(monkeypatch):
     answer_extraction = load_answer_extraction_module()
 
@@ -65,6 +77,7 @@ def test_extract_final_answer_falls_back_to_local_parsing_when_benchmark_logic_m
     assert answer_extraction.extract_final_answer("gsm8k", "The answer is 42.") == "42"
     assert answer_extraction.extract_final_answer("gsm8k", "Final answer: 3/5") == "3/5"
     assert answer_extraction.extract_final_answer("math", "After simplification, \\boxed{17}") == "\\boxed{17}"
+    assert answer_extraction.extract_final_answer("minerva_math", "After simplification, \\boxed{19}") == "\\boxed{19}"
 
 
 def test_extract_final_answer_handles_multiline_chain_of_thought(monkeypatch):
@@ -148,6 +161,21 @@ def test_normalize_answer_aligns_math500_boxed_and_plain_formats():
 
     assert answer_extraction.normalize_answer("math500", "\\boxed{24}") == "24"
     assert answer_extraction.normalize_answer("math500", "24") == "24"
+
+
+def test_normalize_answer_aligns_minerva_math_boxed_and_plain_formats():
+    answer_extraction = load_answer_extraction_module()
+
+    assert answer_extraction.normalize_answer("minerva_math", "\\boxed{24}") == "24"
+    assert answer_extraction.normalize_answer("minerva_math", "24") == "24"
+
+
+def test_extract_final_answer_handles_gpqa_answer_letters():
+    answer_extraction = load_answer_extraction_module()
+
+    assert answer_extraction.extract_final_answer("gpqa", "Reasoning steps...\nAnswer: C") == "C"
+    assert answer_extraction.extract_final_answer("gpqa", "Reasoning steps...\n(D)") == "D"
+    assert answer_extraction.normalize_answer("gpqa", "answer: $b") == "B"
 
 
 def test_normalize_answer_unboxes_math500_without_lm_eval_backend(monkeypatch):

@@ -106,6 +106,48 @@ def test_score_example_grades_math_benchmark_style_response_correctly():
     assert result["is_parse_failed"] is False
 
 
+def test_score_example_grades_gpqa_answer_letter_correctly():
+    eval_metrics = load_eval_metrics_module()
+
+    result = eval_metrics.score_example(
+        "gpqa",
+        "Reasoning steps...\nAnswer: C",
+        "C",
+    )
+
+    assert result["is_correct"] is True
+    assert result["predicted_answer"] == "C"
+    assert result["is_parse_failed"] is False
+
+
+def test_score_example_marks_gpqa_wrong_letter_incorrect():
+    eval_metrics = load_eval_metrics_module()
+
+    result = eval_metrics.score_example(
+        "gpqa",
+        "Reasoning steps...\nAnswer: A",
+        "C",
+    )
+
+    assert result["is_correct"] is False
+    assert result["predicted_answer"] == "A"
+    assert result["is_parse_failed"] is False
+
+
+def test_score_example_marks_gpqa_unstructured_text_as_parse_failure():
+    eval_metrics = load_eval_metrics_module()
+
+    result = eval_metrics.score_example(
+        "gpqa",
+        "This response never states a final answer clearly.",
+        "C",
+    )
+
+    assert result["is_correct"] is False
+    assert result["predicted_answer"] is None
+    assert result["is_parse_failed"] is True
+
+
 def test_score_example_surfaces_parse_failures_explicitly_for_unstructured_text():
     eval_metrics = load_eval_metrics_module()
 

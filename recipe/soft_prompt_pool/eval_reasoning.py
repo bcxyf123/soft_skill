@@ -28,7 +28,7 @@ save_example_traces_jsonl = _eval_report.save_example_traces_jsonl
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Run recipe-local soft prompt pool reasoning evaluation.")
-    parser.add_argument("--task", required=True, choices=["gsm8k", "math", "math500", "gpqa"])
+    parser.add_argument("--task", required=True, choices=["gsm8k", "math", "math500", "minerva_math", "gpqa"])
     parser.add_argument("--mode", required=True, choices=["base", "single_prompt", "best_single", "selector", "oracle"])
     parser.add_argument("--base_model_path", required=True)
     parser.add_argument("--prompt_pool_checkpoint")
@@ -38,12 +38,12 @@ def build_parser():
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--split", default="test")
     parser.add_argument("--backend", default="hf", choices=["hf", "vllm"])
-    parser.add_argument("--max_new_tokens", type=int, default=256)
+    parser.add_argument("--max_new_tokens", type=int, default=2048)
     parser.add_argument("--batch_size", type=int, default=8)
-    parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--top_p", type=float, default=1.0)
-    parser.add_argument("--top_k", type=int, default=-1)
-    parser.add_argument("--repetition_penalty", type=float, default=1.0)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--top_p", type=float, default=0.8)
+    parser.add_argument("--top_k", type=int, default=20)
+    parser.add_argument("--repetition_penalty", type=float, default=1.1)
     parser.add_argument("--num_rollouts_per_example", type=int, default=8)
     parser.add_argument("--selector", default="random")
     parser.add_argument("--precomputed_prompt_ids_jsonl")
@@ -51,13 +51,14 @@ def build_parser():
 
 
 def _build_metadata(args):
+    judge_backend = "custom_exact_match" if args.task == "gpqa" else "lighteval_math_scorer"
     return {
         "task": args.task,
         "mode": args.mode,
         "base_model_path": args.base_model_path,
         "prompt_pool_checkpoint_path": args.prompt_pool_checkpoint,
         "backend": args.backend,
-        "judge_backend": "lighteval_math_scorer",
+        "judge_backend": judge_backend,
         "selector": args.selector if args.mode == "selector" else None,
         "precomputed_prompt_ids_jsonl": args.precomputed_prompt_ids_jsonl,
         "start_index": args.start_index,
@@ -141,9 +142,6 @@ def _extract_traces(result, args):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-
-    if args.task == "gpqa":
-        raise NotImplementedError("gpqa task loading is not implemented yet")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

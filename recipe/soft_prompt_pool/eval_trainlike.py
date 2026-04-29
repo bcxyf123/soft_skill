@@ -27,7 +27,12 @@ save_example_traces_jsonl = _eval_report.save_example_traces_jsonl
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Run single-process training-like soft prompt pool evaluation.")
-    parser.add_argument("--tasks", nargs="+", default=["gsm8k", "math500"], choices=["gsm8k", "math", "math500"])
+    parser.add_argument(
+        "--tasks",
+        nargs="+",
+        default=["gsm8k", "math500"],
+        choices=["gsm8k", "math", "math500", "minerva_math", "gpqa"],
+    )
     parser.add_argument("--base_model_path", required=True)
     parser.add_argument("--prompt_pool_checkpoint", required=True)
     parser.add_argument("--prompt_ids", default="pool_001,pool_002")
@@ -59,13 +64,14 @@ def _load_task_slice(task_name, split, start_index, limit):
 
 
 def _build_metadata(args, task_name, prompt_ids):
+    judge_backend = "custom_exact_match" if task_name == "gpqa" else "lighteval_math_scorer"
     return {
         "task": task_name,
         "mode": "prompt_pool_rollout",
         "base_model_path": args.base_model_path,
         "prompt_pool_checkpoint_path": args.prompt_pool_checkpoint,
         "backend": "vllm",
-        "judge_backend": "lighteval_math_scorer",
+        "judge_backend": judge_backend,
         "prompt_ids": prompt_ids,
         "rollouts_per_prompt": args.rollouts_per_prompt,
         "num_rollouts_per_example": len(prompt_ids) * args.rollouts_per_prompt,

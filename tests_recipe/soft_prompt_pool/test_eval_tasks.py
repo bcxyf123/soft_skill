@@ -85,6 +85,71 @@ def test_load_task_math500_returns_normalized_examples(monkeypatch):
     }
 
 
+def test_load_task_minerva_math_returns_normalized_examples(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "problem": ["Evaluate 6 \\cdot 7."],
+            "solution": ["The product is \\boxed{42}."],
+            "type": ["algebra"],
+            "idx": [17],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("minerva_math", split="test")
+
+    assert calls == [(("svc-huggingface/minerva-math",), {"split": "test"})]
+    assert len(examples) == 1
+    assert examples[0] == {
+        "example_id": "minerva_math-test-0",
+        "question": "Evaluate 6 \\cdot 7.",
+        "gold_answer": "42",
+        "metadata": {"type": "algebra", "idx": 17},
+    }
+
+
+def test_load_task_gpqa_returns_deterministic_multiple_choice_examples(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "Question": ["Which option is correct?"],
+            "Correct Answer": ["Correct choice"],
+            "Incorrect Answer 1": ["Wrong one"],
+            "Incorrect Answer 2": ["Wrong two"],
+            "Incorrect Answer 3": ["Wrong three"],
+            "High-level domain": ["Physics"],
+            "Subdomain": ["Mechanics"],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("gpqa", split="test")
+
+    assert calls == [(("Idavidrein/gpqa", "gpqa_diamond"), {"split": "train", "token": True})]
+    assert len(examples) == 1
+    assert examples[0]["example_id"] == "gpqa-test-0"
+    assert examples[0]["gold_answer"] in {"A", "B", "C", "D"}
+    assert "Answer the following multiple choice question." in examples[0]["question"]
+    assert "A)" in examples[0]["question"]
+    assert "D)" in examples[0]["question"]
+    assert examples[0]["metadata"]["choices"][examples[0]["gold_answer"]] == "Correct choice"
+    assert examples[0]["metadata"]["high_level_domain"] == "Physics"
+    assert examples[0]["metadata"]["subdomain"] == "Mechanics"
+
+
 def test_load_task_examples_have_required_fields(monkeypatch):
     eval_tasks = load_eval_tasks_module()
     raw_dataset = Dataset.from_dict(

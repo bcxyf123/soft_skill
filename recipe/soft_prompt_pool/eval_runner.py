@@ -19,6 +19,8 @@ from trl.trainer.utils import use_adapter
 # INSTRUCTION_FOLLOWING = "Let's think step by step and output the final answer within \\boxed{}."
 GSM8K_INSTRUCTION_FOLLOWING = "Let's think step by step and output the final answer after ###."
 MATH_INSTRUCTION_FOLLOWING = "Let's think step by step and output the final answer within \\boxed{}."
+
+
 def _load_local_module(filename, module_name):
     module_path = Path(__file__).resolve().parent / filename
     spec = importlib.util.spec_from_file_location(module_name, module_path)
@@ -186,6 +188,8 @@ class SoftPromptPoolEvalRunner:
     def _build_user_prompt(self, example):
         question = example["question"].strip()
         task_name = self._infer_task_name(example)
+        if task_name == "gpqa":
+            return question
         if task_name == "gsm8k":
             instruction = GSM8K_INSTRUCTION_FOLLOWING
         else:
@@ -232,6 +236,8 @@ class SoftPromptPoolEvalRunner:
         return generation_kwargs
 
     def _build_vllm_sampling_params(self, n=1):
+        if self.temperature == 0:
+            n = 1
         sampling_kwargs = {
             "max_tokens": self.max_new_tokens,
             "temperature": self.temperature,
@@ -271,6 +277,39 @@ class SoftPromptPoolEvalRunner:
                 }
             )
         return prompt_texts, prompt_embed_batches
+
+    def _build_vllm_prompt_embeds_for_adapters(self, examples, adapter_names):
+        prompt_texts = self._build_prompt_texts(examples)
+        inputs = self.tokenizer(prompt_texts, padding=True, return_tensors="pt")
+        inputs.pop("token_type_ids", None)
+        attention_mask = inputs["attention_mask"]
+        input_ids = inputs["input_ids"].to(self.embedding_device)
+        embedding_layer = self.model.get_input_embeddings()
+
+        with torch.no_grad():
+            token_embeddings = embedding_layer(input_ids)
+
+        prompt_text_batches = []
+        prompt_embed_batches = []
+        prompt_example_indices = []
+        prompt_adapter_names = []
+        for adapter_name in adapter_names:
+            with torch.no_grad(), self._adapter_context(adapter_name):
+                prompt_embeddings = self.model.get_prompt(batch_size=len(examples)).to(token_embeddings.dtype)
+
+            for row_index, prompt_text in enumerate(prompt_texts):
+                token_count = int(attention_mask[row_index].sum().item())
+                token_embed_slice = token_embeddings[row_index, -token_count:]
+                prompt_text_batches.append(prompt_text)
+                prompt_embed_batches.append(
+                    {
+                        "prompt_embeds": torch.cat([prompt_embeddings[row_index], token_embed_slice], dim=0),
+                    }
+                )
+                prompt_example_indices.append(row_index)
+                prompt_adapter_names.append(adapter_name)
+
+        return prompt_text_batches, prompt_embed_batches, prompt_example_indices, prompt_adapter_names
 
     def _generate_batch_hf(self, examples, adapter_name=None):
         self._ensure_hf_runtime_loaded()
@@ -323,7 +362,36 @@ class SoftPromptPoolEvalRunner:
                 rollout_outputs.append(
                     (prompt_text, generated_output.text.strip(), len(generated_output.token_ids))
                 )
+            if self.temperature == 0 and rollout_outputs:
+                rollout_outputs = rollout_outputs * num_rollouts
             batch_outputs.append(rollout_outputs)
+        return batch_outputs
+
+    def _generate_batch_vllm_rollouts_for_prompts(self, examples, prompt_ids, rollouts_per_prompt):
+        self._ensure_runtime_loaded()
+        self._ensure_hf_runtime_loaded()
+        self._ensure_vllm_runtime_loaded()
+        sampling_params = self._build_vllm_sampling_params(n=rollouts_per_prompt)
+        prompt_texts, prompt_embeds, prompt_example_indices, prompt_adapter_names = (
+            self._build_vllm_prompt_embeds_for_adapters(examples, prompt_ids)
+        )
+        outputs = self.vllm_model.generate(prompt_embeds, sampling_params=sampling_params, use_tqdm=False)
+
+        batch_outputs = [[] for _ in examples]
+        for prompt_text, example_index, prompt_id, output in zip(
+            prompt_texts,
+            prompt_example_indices,
+            prompt_adapter_names,
+            outputs,
+        ):
+            rollout_outputs = []
+            for generated_output in output.outputs:
+                rollout_outputs.append(
+                    (prompt_text, generated_output.text.strip(), len(generated_output.token_ids), prompt_id)
+                )
+            if self.temperature == 0 and rollout_outputs:
+                rollout_outputs = rollout_outputs * rollouts_per_prompt
+            batch_outputs[example_index].extend(rollout_outputs)
         return batch_outputs
 
     def _generate_batch(self, examples, adapter_name=None):
@@ -403,6 +471,9 @@ class SoftPromptPoolEvalRunner:
         }
 
     def run_base_eval(self, task_examples):
+        if self.backend == "vllm":
+            return self.run_base_vllm_rollout_eval(task_examples)
+
         example_rollouts = [[] for _ in task_examples]
         for _ in range(self.num_rollouts_per_example):
             rollout_result = self._evaluate_examples(task_examples, mode="base")
@@ -416,6 +487,34 @@ class SoftPromptPoolEvalRunner:
         return {
             "mode": "base",
             "example_results": example_results,
+        }
+
+    def run_base_vllm_rollout_eval(self, task_examples):
+        example_rollouts = [[] for _ in task_examples]
+        for start in range(0, len(task_examples), self.batch_size):
+            batch_examples = task_examples[start : start + self.batch_size]
+            batch_outputs = self._generate_batch_vllm_rollouts(
+                batch_examples,
+                num_rollouts=self.num_rollouts_per_example,
+            )
+            for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
+                example_index = start + batch_index
+                for rollout_index, (prompt_text, prediction_text, output_tokens) in enumerate(rollout_outputs):
+                    result = self._score_generated_example(
+                        example,
+                        prompt_text=prompt_text,
+                        prediction_text=prediction_text,
+                        output_tokens=output_tokens,
+                    )
+                    result["rollout_index"] = rollout_index
+                    example_rollouts[example_index].append(result)
+
+        return {
+            "mode": "base",
+            "example_results": [
+                self._aggregate_rollout_group(example, rollout_results, mode="base")
+                for example, rollout_results in zip(task_examples, example_rollouts)
+            ],
         }
 
     def _run_prompt_on_examples(self, task_examples, prompt_id):
@@ -443,26 +542,28 @@ class SoftPromptPoolEvalRunner:
             raise ValueError(f"Unknown prompt ids: {unknown_prompt_ids}")
 
         example_rollouts = [[] for _ in task_examples]
-        for prompt_id in prompt_ids:
-            for start in range(0, len(task_examples), self.batch_size):
-                batch_examples = task_examples[start : start + self.batch_size]
-                batch_outputs = self._generate_batch_vllm_rollouts(
-                    batch_examples,
-                    adapter_name=prompt_id,
-                    num_rollouts=rollouts_per_prompt,
-                )
-                for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
-                    example_index = start + batch_index
-                    for rollout_index, (prompt_text, prediction_text, output_tokens) in enumerate(rollout_outputs):
-                        result = self._score_generated_example(
-                            example,
-                            prompt_text=prompt_text,
-                            prediction_text=prediction_text,
-                            output_tokens=output_tokens,
-                            prompt_id=prompt_id,
-                        )
-                        result["rollout_index"] = rollout_index
-                        example_rollouts[example_index].append(result)
+        for start in range(0, len(task_examples), self.batch_size):
+            batch_examples = task_examples[start : start + self.batch_size]
+            batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
+                batch_examples,
+                prompt_ids=prompt_ids,
+                rollouts_per_prompt=rollouts_per_prompt,
+            )
+            for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
+                example_index = start + batch_index
+                prompt_rollout_counts = {}
+                for prompt_text, prediction_text, output_tokens, prompt_id in rollout_outputs:
+                    rollout_index = prompt_rollout_counts.get(prompt_id, 0)
+                    prompt_rollout_counts[prompt_id] = rollout_index + 1
+                    result = self._score_generated_example(
+                        example,
+                        prompt_text=prompt_text,
+                        prediction_text=prediction_text,
+                        output_tokens=output_tokens,
+                        prompt_id=prompt_id,
+                    )
+                    result["rollout_index"] = rollout_index
+                    example_rollouts[example_index].append(result)
 
         return {
             "mode": "prompt_pool_rollout",
