@@ -52,7 +52,13 @@ def build_parser():
     parser.add_argument("--q-phi-tokenizer-name-or-path")
     parser.add_argument("--q-phi-learning-rate", type=float, default=0.0)
     parser.add_argument("--intrinsic-reward-weight", type=float, default=0.0)
-    parser.add_argument("--intrinsic-reward-success-only", action="store_true")
+    parser.add_argument(
+        "--intrinsic-reward-success-only",
+        "--intrinsic-reward-only-on-success",
+        action="store_true",
+        dest="intrinsic_reward_success_only",
+        help="Apply q_phi intrinsic reward only to samples with positive task reward.",
+    )
     parser.add_argument("--num-generations", type=int, default=8)
     parser.add_argument("--num-generations-eval", type=int)
     parser.add_argument("--max-completion-length", type=int, default=512)
@@ -65,6 +71,9 @@ def build_parser():
     parser.add_argument("--log-completions", action="store_true")
     parser.add_argument("--logging-steps", type=float, default=10)
     parser.add_argument("--eval-steps", type=float, default=100)
+    parser.add_argument("--save-strategy", default="no")
+    parser.add_argument("--save-steps", type=float, default=500)
+    parser.add_argument("--resume-from-checkpoint")
     parser.add_argument("--seed", type=int, default=0)
     return parser
 
@@ -95,7 +104,8 @@ def build_grpo_config(args):
         output_dir=args.output_dir,
         report_to=args.report_to,
         run_name=args.run_name,
-        save_strategy="no",
+        save_strategy=args.save_strategy,
+        save_steps=args.save_steps,
         learning_rate=args.learning_rate,
         max_steps=args.max_steps,
         per_device_train_batch_size=args.per_device_train_batch_size,
@@ -163,7 +173,7 @@ def main(argv=None):
         reward_funcs=[accuracy_reward],
         peft_config=prompt_tuning_config,
     )
-    trainer.train()
+    trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
     trainer.save_state()
     trainer.save_model(args.output_dir)
 

@@ -169,10 +169,12 @@ def test_aggregate_results_base_mode():
     assert summary["num_examples"] == 3
     assert summary["num_correct"] == 2
     assert summary["accuracy"] == 2 / 3
-    assert summary["pass_accuracy"] == 2 / 3
-    assert summary["avg_accuracy"] == 3 / 6
-    assert math.isclose(summary["pass_accuracy_stderr"], 1 / 3)
-    assert math.isclose(summary["avg_accuracy_stderr"], math.sqrt(1 / 12))
+    assert summary["pass"] == 2 / 3
+    assert summary["avg"] == 3 / 6
+    assert math.isclose(summary["pass_stderr"], 1 / 3)
+    assert math.isclose(summary["avg_stderr"], math.sqrt(1 / 12))
+    assert math.isclose(summary["pass_std"], math.sqrt(1 / 3))
+    assert math.isclose(summary["avg_std"], 0.5)
     assert summary["parse_fail_rate"] == 1 / 6
     assert summary["avg_output_tokens"] == 6.0
 
@@ -216,10 +218,12 @@ def test_aggregate_results_selector_mode_tracks_prompt_accuracy():
     summary = eval_metrics.aggregate_results(example_results, mode="selector")
 
     assert summary["accuracy"] == 0.5
-    assert summary["pass_accuracy"] == 0.5
-    assert summary["avg_accuracy"] == 0.25
-    assert summary["pass_accuracy_stderr"] == 0.5
-    assert summary["avg_accuracy_stderr"] == 0.25
+    assert summary["pass"] == 0.5
+    assert summary["avg"] == 0.25
+    assert summary["pass_stderr"] == 0.5
+    assert summary["avg_stderr"] == 0.25
+    assert math.isclose(summary["pass_std"], math.sqrt(0.5))
+    assert math.isclose(summary["avg_std"], math.sqrt(0.125))
     assert summary["per_prompt_accuracy"] == {"pool_001": 0.5, "pool_002": 0.0}
 
 
@@ -264,10 +268,12 @@ def test_aggregate_results_oracle_mode_counts_any_correct_prompt():
     assert summary["num_examples"] == 3
     assert summary["num_correct"] == 2
     assert summary["accuracy"] == 2 / 3
-    assert summary["pass_accuracy"] == 2 / 3
-    assert summary["avg_accuracy"] == 0.5
-    assert math.isclose(summary["pass_accuracy_stderr"], 1 / 3)
-    assert math.isclose(summary["avg_accuracy_stderr"], math.sqrt(1 / 12))
+    assert summary["pass"] == 2 / 3
+    assert summary["avg"] == 0.5
+    assert math.isclose(summary["pass_stderr"], 1 / 3)
+    assert math.isclose(summary["avg_stderr"], math.sqrt(1 / 12))
+    assert math.isclose(summary["pass_std"], math.sqrt(1 / 3))
+    assert math.isclose(summary["avg_std"], 0.5)
     assert summary["oracle_prompt_distribution"] == {"pool_001": 1, "pool_002": 1}
     assert summary["oracle_winning_prompt_counts"] == {"pool_001": 1, "pool_002": 2}
     assert summary["oracle_tie_count"] == 1

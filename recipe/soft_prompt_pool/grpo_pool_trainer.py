@@ -20,7 +20,10 @@ def compute_q_phi_intrinsic_rewards(q_phi_logits, adapter_ids):
         raise ValueError("adapter_id length must match q_phi logits batch size.")
     log_probs = torch.log_softmax(q_phi_logits, dim=-1)
     rows = torch.arange(q_phi_logits.size(0), device=q_phi_logits.device)
-    return log_probs[rows, adapter_ids].detach()
+    pool_size = q_phi_logits.size(-1)
+    log_pool_size = torch.log(torch.tensor(pool_size, device=q_phi_logits.device, dtype=log_probs.dtype))
+    rewards = (log_probs[rows, adapter_ids] + log_pool_size) / log_pool_size
+    return rewards.clamp_min(0.0).detach()
 
 
 def compute_q_phi_loss(q_phi_logits, adapter_ids):
@@ -114,6 +117,18 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
                 "steps_per_generation * num_iterations."
             )
 
+    def _ensure_q_phi_model_on_device(self):
+        if self.q_phi_model is None:
+            return
+        q_phi_device = next(self.q_phi_model.parameters()).device
+        if q_phi_device != self.accelerator.device:
+            self.q_phi_model.to(self.accelerator.device)
+
+    def _offload_q_phi_model(self):
+        if self.q_phi_model is None or not torch.cuda.is_available():
+            return
+        self.q_phi_model.to("cpu")
+        torch.cuda.empty_cache()
 
     def _current_generation_adapter_ids(self, batch_size: int, device=None):
         if self._generation_adapter_ids is None:
@@ -271,6 +286,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         return output
 
     def _compute_q_phi_logits(self, inputs, prompts, completions):
+        self._ensure_q_phi_model_on_device()
         if self.q_phi_processing_class is None:
             q_phi_output = self.q_phi_model(prompts=prompts, completions=completions, inputs=inputs)
             return q_phi_output.logits
@@ -312,6 +328,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         if not self.model.training:
             rewards_per_func[:, -1] = 0.0
             self._metrics[mode]["rewards/q_phi_intrinsic_raw/mean"].append(intrinsic_rewards.mean().item())
+            self._offload_q_phi_model()
             return rewards_per_func
 
         task_rewards = (rewards_per_func[:, :-1] * self.reward_weights[:-1].to(rewards_per_func.device)).nansum(dim=1)
@@ -329,6 +346,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             predictions = q_phi_logits.detach().argmax(dim=-1)
             accuracy = (predictions == adapter_ids).float().mean()
             self._metrics[mode]["q_phi/accuracy"].append(accuracy.item())
+        self._offload_q_phi_model()
         return rewards_per_func
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
@@ -450,3 +468,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         if self.dataset_split is not None:
             manifest["dataset_split"] = self.dataset_split
         save_prompt_pool(self.model, output_dir, manifest)
+        if self.q_phi_model is not None:
+            self.q_phi_model.save_pretrained(os.path.join(output_dir, "q_phi"))
+            if self.q_phi_processing_class is not None:
+                self.q_phi_processing_class.save_pretrained(os.path.join(output_dir, "q_phi"))

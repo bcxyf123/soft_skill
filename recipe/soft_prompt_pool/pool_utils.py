@@ -3,6 +3,7 @@ import random
 from pathlib import Path
 
 from peft import PeftModel, PromptTuningConfig, get_peft_model
+from safetensors.torch import load_file
 
 
 def initialize_prompt_pool(model, peft_config, pool_size, adapter_name_prefix):
@@ -64,6 +65,30 @@ def load_prompt_pool(model, checkpoint_dir):
     for adapter_name in adapter_names[1:]:
         model.load_adapter(str(checkpoint_dir / adapter_name), adapter_name)
     return manifest
+
+
+def load_prompt_pool_for_training(model, checkpoint_dir):
+    checkpoint_dir = Path(checkpoint_dir)
+    manifest = read_prompt_pool_manifest(checkpoint_dir)
+    adapter_names = manifest["adapter_names"]
+    peft_configs = {}
+    for adapter_name in adapter_names:
+        peft_config = PromptTuningConfig.from_pretrained(str(checkpoint_dir / adapter_name))
+        peft_config.inference_mode = False
+        peft_configs[adapter_name] = peft_config
+
+    pooled_model = get_peft_model(model, peft_configs[adapter_names[0]], adapter_name=adapter_names[0])
+    for adapter_name in adapter_names[1:]:
+        pooled_model.add_adapter(adapter_name, peft_configs[adapter_name])
+
+    for adapter_name in adapter_names:
+        adapter_state = load_file(str(checkpoint_dir / adapter_name / "adapter_model.safetensors"))
+        prompt_embeddings = adapter_state["prompt_embeddings"]
+        target_embeddings = pooled_model.prompt_encoder[adapter_name].embedding.weight
+        target_embeddings.data.copy_(prompt_embeddings.to(device=target_embeddings.device, dtype=target_embeddings.dtype))
+        for parameter in pooled_model.prompt_encoder[adapter_name].parameters():
+            parameter.requires_grad_(True)
+    return pooled_model, manifest
 
 
 def load_prompt_pool_for_inference(model, checkpoint_dir):

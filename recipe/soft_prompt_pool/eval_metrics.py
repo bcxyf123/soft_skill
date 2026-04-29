@@ -69,6 +69,15 @@ def _stderr(values):
     return (variance / len(values)) ** 0.5
 
 
+def _std(values):
+    if len(values) < 2:
+        return 0.0
+
+    mean = _mean(values)
+    variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+    return variance**0.5
+
+
 def _compute_per_prompt_accuracy(example_results, prompt_key):
     per_prompt_results = {}
     for result in example_results:
@@ -132,10 +141,12 @@ def aggregate_results(example_results, mode):
             "num_examples": num_examples,
             "num_correct": num_correct,
             "accuracy": _mean(oracle_correct),
-            "pass_accuracy": _mean(oracle_correct),
-            "avg_accuracy": _mean(oracle_avg_correct),
-            "pass_accuracy_stderr": _stderr([float(value) for value in oracle_correct]),
-            "avg_accuracy_stderr": _stderr(oracle_avg_correct),
+            "pass": _mean(oracle_correct),
+            "avg": _mean(oracle_avg_correct),
+            "pass_stderr": _stderr([float(value) for value in oracle_correct]),
+            "avg_stderr": _stderr(oracle_avg_correct),
+            "pass_std": _std([float(value) for value in oracle_correct]),
+            "avg_std": _std(oracle_avg_correct),
             "parse_fail_rate": parse_fail_rate,
             "avg_output_tokens": avg_output_tokens,
             "oracle_prompt_distribution": _count_prompt_ids(oracle_prompt_ids),
@@ -158,10 +169,12 @@ def aggregate_results(example_results, mode):
         "num_examples": num_examples,
         "num_correct": num_correct,
         "accuracy": _mean(pass_correct),
-        "pass_accuracy": _mean(pass_correct),
-        "avg_accuracy": _mean(avg_correct),
-        "pass_accuracy_stderr": _stderr([float(value) for value in pass_correct]),
-        "avg_accuracy_stderr": _stderr(avg_correct),
+        "pass": _mean(pass_correct),
+        "avg": _mean(avg_correct),
+        "pass_stderr": _stderr([float(value) for value in pass_correct]),
+        "avg_stderr": _stderr(avg_correct),
+        "pass_std": _std([float(value) for value in pass_correct]),
+        "avg_std": _std(avg_correct),
         "parse_fail_rate": parse_fail_rate,
         "avg_output_tokens": avg_output_tokens,
     }

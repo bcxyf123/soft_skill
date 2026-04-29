@@ -121,15 +121,26 @@ def test_sample_random_adapter_ids_rejects_empty_pool():
         raise AssertionError("Expected empty soft-prompt pool to fail.")
 
 
-def test_compute_q_phi_intrinsic_rewards_selects_true_adapter_logprob():
+def test_compute_q_phi_intrinsic_rewards_normalizes_true_adapter_mutual_information():
     torch = __import__("torch")
     logits = torch.tensor([[4.0, 1.0, 0.0], [0.0, 2.0, 5.0]])
     adapter_ids = torch.tensor([0, 2])
 
     rewards = compute_q_phi_intrinsic_rewards(logits, adapter_ids)
-    expected = torch.log_softmax(logits, dim=-1)[torch.arange(2), adapter_ids]
+    log_pool_size = torch.log(torch.tensor(3.0))
+    expected = (torch.log_softmax(logits, dim=-1)[torch.arange(2), adapter_ids] + log_pool_size) / log_pool_size
 
     assert torch.allclose(rewards, expected)
+
+
+def test_compute_q_phi_intrinsic_rewards_clamps_negative_mutual_information():
+    torch = __import__("torch")
+    logits = torch.tensor([[0.0, 4.0]])
+    adapter_ids = torch.tensor([0])
+
+    rewards = compute_q_phi_intrinsic_rewards(logits, adapter_ids)
+
+    assert torch.allclose(rewards, torch.tensor([0.0]))
 
 
 def test_compute_q_phi_intrinsic_rewards_detaches_policy_reward():
@@ -216,7 +227,47 @@ def test_calculate_rewards_keeps_task_reward_column_separate_from_q_phi_intrinsi
     )
 
     assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
-    assert torch.allclose(rewards[:, 1], torch.log_softmax(torch.tensor([[3.0, 0.0], [0.0, 3.0]]), dim=-1)[[0, 1], [0, 1]])
+    log_pool_size = torch.log(torch.tensor(2.0))
+    expected_intrinsic = (
+        torch.log_softmax(torch.tensor([[3.0, 0.0], [0.0, 3.0]]), dim=-1)[[0, 1], [0, 1]] + log_pool_size
+    ) / log_pool_size
+    assert torch.allclose(rewards[:, 1], expected_intrinsic)
+
+
+def test_calculate_rewards_masks_q_phi_intrinsic_for_failed_samples(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [0.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_success_only = True
+    trainer.q_phi_model = DummyCallableQPhiModel()
+    trainer.q_phi_processing_class = None
+    trainer.q_phi_optimizer = None
+    trainer.model = DummyModel(training=True)
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer._metrics = {"train": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 1}],
+        ["p0", "p1"],
+        ["c0", "c1"],
+        [[1], [2]],
+    )
+
+    log_pool_size = torch.log(torch.tensor(2.0))
+    expected_intrinsic = (
+        torch.log_softmax(torch.tensor([[3.0, 0.0], [0.0, 3.0]]), dim=-1)[[0, 1], [0, 1]] + log_pool_size
+    ) / log_pool_size
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
+    assert torch.allclose(rewards[:, 1], torch.tensor([expected_intrinsic[0], 0.0]))
 
 
 def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
@@ -423,6 +474,20 @@ def test_parser_accepts_q_phi_intrinsic_reward_arguments():
 
     assert args.q_phi_model_name_or_path == "dummy-q-phi"
     assert args.intrinsic_reward_weight == 0.1
+    assert args.intrinsic_reward_success_only is True
+
+
+def test_parser_accepts_success_only_intrinsic_reward_alias():
+    args = build_parser().parse_args(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-test",
+            "--intrinsic-reward-only-on-success",
+        ]
+    )
+
     assert args.intrinsic_reward_success_only is True
 
 
