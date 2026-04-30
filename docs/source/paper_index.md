@@ -183,6 +183,21 @@ training_args = GRPOConfig(
 )
 ```
 
+### Diversity-Incentivized Exploration for Versatile Reasoning
+
+**📜 Paper**: https://huggingface.co/papers/9G7AbBrd27
+
+DIVER adds a sequence-level textual diversity intrinsic reward to RLVR training so the model explores varied correct reasoning paths. In the soft prompt pool recipe, this can be used as a baseline intrinsic reward for prefix-pool GRPO:
+
+```bash
+python -m recipe.soft_prompt_pool.main_grpo_prefix_pool \
+    --model-name-or-path <model> \
+    --output-dir <output> \
+    --intrinsic-reward-method diver \
+    --intrinsic-reward-weight 0.1 \
+    --intrinsic-reward-success-only
+```
+
 ### Beyond the 80/20 Rule: High-Entropy Minority Tokens Drive Effective Reinforcement Learning for LLM Reasoning
 
 **📜 Paper**: https://huggingface.co/papers/2506.01939

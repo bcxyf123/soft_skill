@@ -1,4 +1,6 @@
 import os
+import math
+from collections import Counter
 
 import torch
 from trl import GRPOTrainer
@@ -37,6 +39,63 @@ def q_phi_intrinsic(prompts, completions, **kwargs):
     return [0.0] * len(prompts)
 
 
+def diver_intrinsic(prompts, completions, **kwargs):
+    return [0.0] * len(prompts)
+
+
+def _completion_to_text(completion):
+    if isinstance(completion, str):
+        return completion
+    return "".join(message.get("content", "") for message in completion)
+
+
+def _ngram_counts(tokens, n):
+    if len(tokens) < n:
+        return Counter()
+    return Counter(tuple(tokens[index : index + n]) for index in range(len(tokens) - n + 1))
+
+
+def _sentence_bleu(candidate_text, reference_text, max_order=4, smooth=1.0):
+    candidate_tokens = candidate_text.split()
+    reference_tokens = reference_text.split()
+    if not candidate_tokens or not reference_tokens:
+        return 0.0
+
+    log_precision_sum = 0.0
+    for n in range(1, max_order + 1):
+        candidate_counts = _ngram_counts(candidate_tokens, n)
+        reference_counts = _ngram_counts(reference_tokens, n)
+        overlap = sum(min(count, reference_counts[ngram]) for ngram, count in candidate_counts.items())
+        total = sum(candidate_counts.values())
+        precision = (overlap + smooth) / (total + smooth)
+        log_precision_sum += math.log(precision)
+
+    brevity_penalty = 1.0
+    if len(candidate_tokens) < len(reference_tokens):
+        brevity_penalty = math.exp(1.0 - len(reference_tokens) / len(candidate_tokens))
+    return float(brevity_penalty * math.exp(log_precision_sum / max_order))
+
+
+def compute_diver_intrinsic_rewards(completions, num_generations: int, device=None):
+    if num_generations < 2:
+        raise ValueError("DIVER intrinsic reward requires at least two rollouts per prompt.")
+    if len(completions) % num_generations != 0:
+        raise ValueError("The rollout batch size must be divisible by num_generations.")
+
+    completion_texts = [_completion_to_text(completion) for completion in completions]
+    rewards = []
+    for group_start in range(0, len(completion_texts), num_generations):
+        group = completion_texts[group_start : group_start + num_generations]
+        for index, completion in enumerate(group):
+            pairwise_diversities = [
+                1.0 - _sentence_bleu(completion, other_completion)
+                for other_index, other_completion in enumerate(group)
+                if other_index != index
+            ]
+            rewards.append(sum(pairwise_diversities) / len(pairwise_diversities))
+    return torch.tensor(rewards, device=device, dtype=torch.float32)
+
+
 def build_grouped_rollout_adapter_ids(adapter_ids, num_generations: int, device=None):
     if len(adapter_ids) % num_generations != 0:
         raise ValueError("The rollout batch size must be divisible by num_generations.")
@@ -63,6 +122,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         q_phi_processing_class=None,
         q_phi_optimizer=None,
         intrinsic_reward_weight: float = 0.0,
+        intrinsic_reward_method: str = "q_phi",
         intrinsic_reward_success_only: bool = False,
         **kwargs,
     ):
@@ -78,6 +138,7 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         self.q_phi_processing_class = q_phi_processing_class
         self.q_phi_optimizer = q_phi_optimizer
         self.intrinsic_reward_weight = float(intrinsic_reward_weight)
+        self.intrinsic_reward_method = intrinsic_reward_method
         self.intrinsic_reward_success_only = intrinsic_reward_success_only
         self.vllm_prompt_embed_model = None
         self.vllm_sampling_params_cls = None
@@ -89,10 +150,13 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             reward_funcs = kwargs["reward_funcs"]
             if not isinstance(reward_funcs, list):
                 reward_funcs = [reward_funcs]
-            kwargs["reward_funcs"] = reward_funcs + [q_phi_intrinsic]
+            intrinsic_reward_func = q_phi_intrinsic if self.intrinsic_reward_method == "q_phi" else diver_intrinsic
+            kwargs["reward_funcs"] = reward_funcs + [intrinsic_reward_func]
 
         super().__init__(*args, **kwargs)
-        if self.intrinsic_reward_weight != 0.0 and self.q_phi_model is None:
+        if self.intrinsic_reward_method not in {"q_phi", "diver"}:
+            raise ValueError("intrinsic_reward_method must be 'q_phi' or 'diver'.")
+        if self.intrinsic_reward_weight != 0.0 and self.intrinsic_reward_method == "q_phi" and self.q_phi_model is None:
             raise ValueError("q_phi_model is required when intrinsic_reward_weight is nonzero.")
         if self.intrinsic_reward_weight != 0.0:
             self.reward_weights[-1] = self.intrinsic_reward_weight
@@ -316,6 +380,24 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         if self.intrinsic_reward_weight == 0.0:
             return rewards_per_func
 
+        task_rewards = (rewards_per_func[:, :-1] * self.reward_weights[:-1].to(rewards_per_func.device)).nansum(dim=1)
+        if self.intrinsic_reward_method == "diver":
+            num_generations = self.num_generations if self.model.training else self.num_generations_eval
+            intrinsic_rewards = compute_diver_intrinsic_rewards(
+                completions,
+                num_generations=num_generations,
+                device=rewards_per_func.device,
+            )
+            mode = "train" if self.model.training else "eval"
+            self._metrics[mode]["rewards/diver_intrinsic_raw/mean"].append(intrinsic_rewards.mean().item())
+            if not self.model.training:
+                rewards_per_func[:, -1] = 0.0
+                return rewards_per_func
+            if self.intrinsic_reward_success_only:
+                intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
+            rewards_per_func[:, -1] = intrinsic_rewards
+            return rewards_per_func
+
         adapter_ids = torch.tensor([example["adapter_id"] for example in inputs], device=rewards_per_func.device)
         if self.q_phi_optimizer is None or not self.model.training:
             with torch.no_grad():
@@ -331,7 +413,6 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             self._offload_q_phi_model()
             return rewards_per_func
 
-        task_rewards = (rewards_per_func[:, :-1] * self.reward_weights[:-1].to(rewards_per_func.device)).nansum(dim=1)
         if self.intrinsic_reward_success_only:
             intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
 

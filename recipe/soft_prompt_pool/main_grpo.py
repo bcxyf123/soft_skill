@@ -57,12 +57,13 @@ def build_parser():
     parser.add_argument("--q-phi-tokenizer-name-or-path")
     parser.add_argument("--q-phi-learning-rate", type=float, default=0.0)
     parser.add_argument("--intrinsic-reward-weight", type=float, default=0.0)
+    parser.add_argument("--intrinsic-reward-method", choices=["q_phi", "diver"], default="q_phi")
     parser.add_argument(
         "--intrinsic-reward-success-only",
         "--intrinsic-reward-only-on-success",
         action="store_true",
         dest="intrinsic_reward_success_only",
-        help="Apply q_phi intrinsic reward only to samples with positive task reward.",
+        help="Apply the intrinsic reward only to samples with positive task reward.",
     )
     parser.add_argument("--num-generations", type=int, default=8)
     parser.add_argument("--num-generations-eval", type=int)
@@ -140,7 +141,7 @@ def build_grpo_config(args):
 
 def validate_main_grpo_args(args):
     if args.intrinsic_reward_weight != 0.0:
-        raise ValueError("Single-prefix GRPO does not use q_phi intrinsic reward; use main_grpo_prefix_pool instead.")
+        raise ValueError("Single-prefix GRPO does not use intrinsic reward; use main_grpo_prefix_pool instead.")
 
 
 def main(argv=None):

@@ -1,4 +1,6 @@
 import argparse
+import json
+from pathlib import Path
 
 import torch
 from datasets import load_dataset
@@ -7,7 +9,15 @@ from trl import SFTConfig
 
 from .config import DEFAULT_PREFIX_POOL, SoftPromptPoolConfig, SoftPromptPoolModelConfig
 from .data import assign_dataset_adapter_ids, prepare_math_lighteval_dataset
+from .pool_utils import read_prompt_pool_manifest
 from .sft_trainer import SoftPromptPoolSFTTrainer
+
+
+def load_prefix_pool_json(path):
+    raw_pool = json.loads(Path(path).read_text())
+    if isinstance(raw_pool, list):
+        return {index + 1: text for index, text in enumerate(raw_pool)}
+    return {int(key): value for key, value in raw_pool.items()}
 
 
 def build_parser():
@@ -24,20 +34,33 @@ def build_parser():
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--num-virtual-tokens", type=int, default=32)
     parser.add_argument("--assignment-policy", default="random")
+    parser.add_argument("--prefix-pool-json")
+    parser.add_argument("--prompt-pool-checkpoint")
     parser.add_argument("--seed", type=int, default=0)
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.prefix_pool_json is not None and args.prompt_pool_checkpoint is not None:
+        raise ValueError("Pass only one of --prefix-pool-json or --prompt-pool-checkpoint.")
+
+    strategy_pool = DEFAULT_PREFIX_POOL
+    pool_checkpoint_manifest = None
+    if args.prefix_pool_json is not None:
+        strategy_pool = load_prefix_pool_json(args.prefix_pool_json)
+    elif args.prompt_pool_checkpoint is not None:
+        pool_checkpoint_manifest = read_prompt_pool_manifest(args.prompt_pool_checkpoint)
+        strategy_pool = pool_checkpoint_manifest.get("strategy_pool")
 
     dataset = load_dataset(args.dataset_name, split=args.dataset_split)
     if args.subset_size is not None:
         dataset = dataset.select(range(min(args.subset_size, len(dataset))))
     dataset = prepare_math_lighteval_dataset(dataset)
+    pool_size = len(pool_checkpoint_manifest["adapter_names"]) if pool_checkpoint_manifest is not None else len(strategy_pool)
     dataset = assign_dataset_adapter_ids(
         dataset,
-        pool_size=len(DEFAULT_PREFIX_POOL),
+        pool_size=pool_size,
         assignment_policy=args.assignment_policy,
         seed=args.seed,
     )
@@ -68,14 +91,15 @@ def main(argv=None):
             prompt_tuning_num_virtual_tokens=args.num_virtual_tokens,
         ),
         pool_config=SoftPromptPoolConfig(
-            pool_size=len(DEFAULT_PREFIX_POOL),
+            pool_size=pool_size,
             adapter_name_prefix="pool",
             selection_policy=args.assignment_policy,
         ),
-        strategy_pool=DEFAULT_PREFIX_POOL,
+        strategy_pool=strategy_pool,
         assignment_policy=args.assignment_policy,
         dataset_name=args.dataset_name,
         dataset_split=args.dataset_split,
+        pool_checkpoint_dir=args.prompt_pool_checkpoint,
     )
     trainer.train()
     trainer.save_model(args.output_dir)

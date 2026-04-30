@@ -54,7 +54,11 @@ def main(argv=None):
         raise ValueError("Prefix-pool GRPO uses all prefixes; do not pass --prefix-id.")
     if args.beta != 0.0:
         raise ValueError("Prefix-pool GRPO requires --beta 0.0 until per-prefix reference adapters are added.")
-    if args.intrinsic_reward_weight != 0.0 and args.q_phi_model_name_or_path is None:
+    if (
+        args.intrinsic_reward_weight != 0.0
+        and args.intrinsic_reward_method == "q_phi"
+        and args.q_phi_model_name_or_path is None
+    ):
         raise ValueError("--q-phi-model-name-or-path is required when --intrinsic-reward-weight is nonzero.")
 
     if args.report_to == "wandb":
@@ -155,6 +159,7 @@ def main(argv=None):
         q_phi_processing_class=q_phi_tokenizer,
         q_phi_optimizer=q_phi_optimizer,
         intrinsic_reward_weight=args.intrinsic_reward_weight,
+        intrinsic_reward_method=args.intrinsic_reward_method,
         intrinsic_reward_success_only=args.intrinsic_reward_success_only,
     )
     if eval_dataset is not None and args.resume_from_checkpoint is None:

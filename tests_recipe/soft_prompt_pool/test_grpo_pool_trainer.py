@@ -1,6 +1,7 @@
 from recipe.soft_prompt_pool.config import DEFAULT_PREFIX_POOL, SoftPromptPoolModelConfig
 from recipe.soft_prompt_pool.grpo_pool_trainer import (
     build_grouped_rollout_adapter_ids,
+    compute_diver_intrinsic_rewards,
     compute_q_phi_intrinsic_rewards,
     compute_q_phi_loss,
     sample_random_adapter_ids,
@@ -165,6 +166,27 @@ def test_compute_q_phi_loss_trains_classifier_against_adapter_ids():
     assert logits.grad is not None
 
 
+def test_compute_diver_intrinsic_rewards_scores_unique_completions_higher():
+    torch = __import__("torch")
+
+    rewards = compute_diver_intrinsic_rewards(
+        ["alpha beta", "alpha beta", "gamma delta"],
+        num_generations=3,
+    )
+
+    assert torch.allclose(rewards[0], rewards[1])
+    assert rewards[2] > rewards[0]
+
+
+def test_compute_diver_intrinsic_rewards_rejects_incomplete_groups():
+    try:
+        compute_diver_intrinsic_rewards(["a", "b", "c"], num_generations=2)
+    except ValueError as error:
+        assert "divisible" in str(error)
+    else:
+        raise AssertionError("Expected incomplete DIVER rollout group to fail.")
+
+
 def test_compute_q_phi_logits_tokenizes_without_reentering_generation_prepare_inputs():
     from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
 
@@ -303,6 +325,40 @@ def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
     assert trainer._metrics["eval"]["rewards/q_phi_intrinsic_raw/mean"]
 
 
+def test_calculate_rewards_adds_diver_intrinsic_without_q_phi_model(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "diver"
+    trainer.intrinsic_reward_success_only = False
+    trainer.model = DummyModel(training=True)
+    trainer.num_generations = 3
+    trainer.num_generations_eval = 3
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer._metrics = {"train": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 0}, {"adapter_id": 0}],
+        ["p0", "p0", "p0"],
+        ["alpha beta", "alpha beta", "gamma delta"],
+        [[1], [2], [3]],
+    )
+
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 1.0, 1.0]))
+    assert torch.allclose(rewards[0, 1], rewards[1, 1])
+    assert rewards[2, 1] > rewards[0, 1]
+    assert trainer._metrics["train"]["rewards/diver_intrinsic_raw/mean"]
+
+
 def test_generate_single_turn_skips_empty_adapter_buckets_from_random_prior(monkeypatch):
     from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
     from trl.trainer.grpo_trainer import GRPOTrainer
@@ -422,6 +478,68 @@ def test_prefix_pool_main_rejects_nonzero_beta():
         raise AssertionError("Expected prefix-pool GRPO to reject nonzero beta.")
 
 
+def test_prefix_pool_main_allows_diver_intrinsic_without_q_phi_model(monkeypatch):
+    import recipe.soft_prompt_pool.main_grpo_prefix_pool as main_grpo_prefix_pool
+
+    captured = {}
+
+    def fake_load_dataset(*args, **kwargs):
+        return [{"problem": "Compute 1 + 1.", "solution": "\\boxed{2}"}]
+
+    class DummyTokenizer:
+        pad_token = "<pad>"
+        eos_token = "<eos>"
+        padding_side = "left"
+        truncation_side = "left"
+
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+    class DummyCausalLM:
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+    class DummyTrainer:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def evaluate(self):
+            pass
+
+        def train(self, resume_from_checkpoint=None):
+            raise AssertionError("initial eval only should skip training.")
+
+    monkeypatch.setattr(main_grpo_prefix_pool, "load_dataset", fake_load_dataset)
+    monkeypatch.setattr(main_grpo_prefix_pool.AutoTokenizer, "from_pretrained", DummyTokenizer.from_pretrained)
+    monkeypatch.setattr(main_grpo_prefix_pool.AutoModelForCausalLM, "from_pretrained", DummyCausalLM.from_pretrained)
+    monkeypatch.setattr(main_grpo_prefix_pool, "initialize_prompt_pool_from_configs", lambda model, configs: model)
+    monkeypatch.setattr(main_grpo_prefix_pool, "SoftPromptPoolGRPOTrainer", DummyTrainer)
+
+    main(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-pool-test",
+            "--num-generations",
+            "4",
+            "--gradient-accumulation-steps",
+            "4",
+            "--intrinsic-reward-method",
+            "diver",
+            "--intrinsic-reward-weight",
+            "0.1",
+            "--initial-eval-only",
+        ]
+    )
+
+    assert captured["intrinsic_reward_method"] == "diver"
+    assert captured["intrinsic_reward_weight"] == 0.1
+    assert captured["q_phi_model"] is None
+
+
 def test_grpo_config_allows_non_four_generations_for_random_soft_prompt_prior():
     args = build_parser().parse_args(
         [
@@ -473,8 +591,27 @@ def test_parser_accepts_q_phi_intrinsic_reward_arguments():
     )
 
     assert args.q_phi_model_name_or_path == "dummy-q-phi"
+    assert args.intrinsic_reward_method == "q_phi"
     assert args.intrinsic_reward_weight == 0.1
     assert args.intrinsic_reward_success_only is True
+
+
+def test_parser_accepts_diver_intrinsic_reward_method():
+    args = build_parser().parse_args(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-test",
+            "--intrinsic-reward-method",
+            "diver",
+            "--intrinsic-reward-weight",
+            "0.1",
+        ]
+    )
+
+    assert args.intrinsic_reward_method == "diver"
+    assert args.intrinsic_reward_weight == 0.1
 
 
 def test_parser_accepts_success_only_intrinsic_reward_alias():
