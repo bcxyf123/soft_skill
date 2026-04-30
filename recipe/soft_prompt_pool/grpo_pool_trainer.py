@@ -379,10 +379,15 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         rewards_per_func = super()._calculate_rewards(inputs, prompts, completions, completion_ids_list)
         if self.intrinsic_reward_weight == 0.0:
             return rewards_per_func
+        if not self.model.training:
+            rewards_per_func[:, -1] = 0.0
+            return rewards_per_func
 
         task_rewards = (rewards_per_func[:, :-1] * self.reward_weights[:-1].to(rewards_per_func.device)).nansum(dim=1)
         if self.intrinsic_reward_method == "diver":
             num_generations = self.num_generations if self.model.training else self.num_generations_eval
+            if num_generations < 2:
+                raise ValueError("DIVER intrinsic reward requires at least two rollouts per prompt.")
             intrinsic_rewards = compute_diver_intrinsic_rewards(
                 completions,
                 num_generations=num_generations,
@@ -390,9 +395,6 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             )
             mode = "train" if self.model.training else "eval"
             self._metrics[mode]["rewards/diver_intrinsic_raw/mean"].append(intrinsic_rewards.mean().item())
-            if not self.model.training:
-                rewards_per_func[:, -1] = 0.0
-                return rewards_per_func
             if self.intrinsic_reward_success_only:
                 intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
             rewards_per_func[:, -1] = intrinsic_rewards
@@ -407,12 +409,6 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         intrinsic_rewards = compute_q_phi_intrinsic_rewards(q_phi_logits, adapter_ids)
 
         mode = "train" if self.model.training else "eval"
-        if not self.model.training:
-            rewards_per_func[:, -1] = 0.0
-            self._metrics[mode]["rewards/q_phi_intrinsic_raw/mean"].append(intrinsic_rewards.mean().item())
-            self._offload_q_phi_model()
-            return rewards_per_func
-
         if self.intrinsic_reward_success_only:
             intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
 

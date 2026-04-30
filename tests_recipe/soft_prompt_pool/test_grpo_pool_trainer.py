@@ -305,6 +305,7 @@ def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = False
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
@@ -322,7 +323,40 @@ def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
 
     assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
     assert torch.allclose(rewards[:, 1], torch.tensor([0.0, 0.0]))
-    assert trainer._metrics["eval"]["rewards/q_phi_intrinsic_raw/mean"]
+    assert "rewards/q_phi_intrinsic_raw/mean" not in trainer._metrics["eval"]
+
+
+def test_calculate_rewards_skips_diver_intrinsic_for_single_eval_rollout(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [0.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "diver"
+    trainer.intrinsic_reward_success_only = False
+    trainer.model = DummyModel(training=False)
+    trainer.num_generations = 4
+    trainer.num_generations_eval = 1
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer._metrics = {"eval": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 1}],
+        ["p0", "p1"],
+        ["alpha beta", "gamma delta"],
+        [[1], [2]],
+    )
+
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
+    assert torch.allclose(rewards[:, 1], torch.tensor([0.0, 0.0]))
+    assert "rewards/diver_intrinsic_raw/mean" not in trainer._metrics["eval"]
 
 
 def test_calculate_rewards_adds_diver_intrinsic_without_q_phi_model(monkeypatch):
