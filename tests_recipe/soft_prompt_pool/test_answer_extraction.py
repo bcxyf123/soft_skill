@@ -69,6 +69,30 @@ def test_extract_final_answer_reuses_benchmark_logic_for_minerva_math(monkeypatc
     assert answer_extraction.extract_final_answer("minerva_math", "We conclude \\boxed{31}.") == "\\boxed{31}"
 
 
+def test_extract_final_answer_reuses_benchmark_logic_for_aime24(monkeypatch):
+    answer_extraction = load_answer_extraction_module()
+
+    monkeypatch.setattr(
+        answer_extraction,
+        "_extract_with_benchmark_logic",
+        lambda task_name, text: "\\boxed{41}" if task_name == "aime24" else None,
+    )
+
+    assert answer_extraction.extract_final_answer("aime24", "We conclude \\boxed{41}.") == "\\boxed{41}"
+
+
+def test_extract_final_answer_reuses_benchmark_logic_for_aime25(monkeypatch):
+    answer_extraction = load_answer_extraction_module()
+
+    monkeypatch.setattr(
+        answer_extraction,
+        "_extract_with_benchmark_logic",
+        lambda task_name, text: "\\boxed{43}" if task_name == "aime25" else None,
+    )
+
+    assert answer_extraction.extract_final_answer("aime25", "We conclude \\boxed{43}.") == "\\boxed{43}"
+
+
 def test_extract_final_answer_falls_back_to_local_parsing_when_benchmark_logic_missing(monkeypatch):
     answer_extraction = load_answer_extraction_module()
 
@@ -78,6 +102,8 @@ def test_extract_final_answer_falls_back_to_local_parsing_when_benchmark_logic_m
     assert answer_extraction.extract_final_answer("gsm8k", "Final answer: 3/5") == "3/5"
     assert answer_extraction.extract_final_answer("math", "After simplification, \\boxed{17}") == "\\boxed{17}"
     assert answer_extraction.extract_final_answer("minerva_math", "After simplification, \\boxed{19}") == "\\boxed{19}"
+    assert answer_extraction.extract_final_answer("aime24", "After simplification, \\boxed{23}") == "\\boxed{23}"
+    assert answer_extraction.extract_final_answer("aime25", "After simplification, \\boxed{29}") == "\\boxed{29}"
 
 
 def test_extract_final_answer_handles_multiline_chain_of_thought(monkeypatch):
@@ -168,6 +194,21 @@ def test_normalize_answer_aligns_minerva_math_boxed_and_plain_formats():
 
     assert answer_extraction.normalize_answer("minerva_math", "\\boxed{24}") == "24"
     assert answer_extraction.normalize_answer("minerva_math", "24") == "24"
+
+
+def test_normalize_answer_aligns_aime_boxed_and_plain_formats():
+    answer_extraction = load_answer_extraction_module()
+
+    assert answer_extraction.normalize_answer("aime24", "\\boxed{31}") == "31"
+    assert answer_extraction.normalize_answer("aime25", "43") == "43"
+
+
+def test_extract_final_answer_handles_amc_answer_letters():
+    answer_extraction = load_answer_extraction_module()
+
+    assert answer_extraction.extract_final_answer("amc", "Reasoning steps...\nAnswer: E") == "E"
+    assert answer_extraction.extract_final_answer("amc", "Reasoning steps...\n(B)") == "B"
+    assert answer_extraction.normalize_answer("amc", "answer: $d") == "D"
 
 
 def test_extract_final_answer_handles_gpqa_answer_letters():

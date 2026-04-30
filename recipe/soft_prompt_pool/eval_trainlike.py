@@ -31,7 +31,7 @@ def build_parser():
         "--tasks",
         nargs="+",
         default=["gsm8k", "math500"],
-        choices=["gsm8k", "math", "math500", "minerva_math", "gpqa"],
+        choices=["gsm8k", "math", "math500", "minerva_math", "amc", "aime24", "aime25", "gpqa", "ifeval"],
     )
     parser.add_argument("--base_model_path", required=True)
     parser.add_argument("--prompt_pool_checkpoint", required=True)
@@ -64,7 +64,12 @@ def _load_task_slice(task_name, split, start_index, limit):
 
 
 def _build_metadata(args, task_name, prompt_ids):
-    judge_backend = "custom_exact_match" if task_name == "gpqa" else "lighteval_math_scorer"
+    if task_name in {"amc", "gpqa"}:
+        judge_backend = "custom_exact_match"
+    elif task_name == "ifeval":
+        judge_backend = "ifeval_instruction_registry"
+    else:
+        judge_backend = "lighteval_math_scorer"
     return {
         "task": task_name,
         "mode": "prompt_pool_rollout",

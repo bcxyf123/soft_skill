@@ -115,6 +115,99 @@ def test_load_task_minerva_math_returns_normalized_examples(monkeypatch):
     }
 
 
+def test_load_task_amc_returns_normalized_multiple_choice_examples(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "question": ["Problem text\n\n\\textbf{(A)}\\ 1 \\qquad \\textbf{(B)}\\ 2 \\qquad \\textbf{(C)}\\ 3 \\qquad \\textbf{(D)}\\ 4 \\qquad \\textbf{(E)}\\ 5"],
+            "answer": ["C"],
+            "difficulty": [3],
+            "problem_id": ["2001A-P1"],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("amc", split="test")
+
+    assert calls == [(("edev2000/amc12-full",), {"split": "train"})]
+    assert len(examples) == 1
+    assert examples[0] == {
+        "example_id": "amc-test-0",
+        "question": (
+            "Answer the following multiple choice question. The last line of your response should be of the following "
+            "format: 'Answer: $LETTER' (without quotes) where LETTER is one of ABCDE. Think step by step before answering.\n\n"
+            "Problem text\n\n\\textbf{(A)}\\ 1 \\qquad \\textbf{(B)}\\ 2 \\qquad \\textbf{(C)}\\ 3 \\qquad \\textbf{(D)}\\ 4 \\qquad \\textbf{(E)}\\ 5"
+        ),
+        "gold_answer": "C",
+        "metadata": {"subset": "amc12-full", "difficulty": 3, "problem_id": "2001A-P1"},
+    }
+
+
+def test_load_task_aime24_returns_normalized_examples(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "problem": ["Find x."],
+            "solution": ["The answer is \\boxed{113}."],
+            "id": [61],
+            "url": ["https://example.com/aime24/61"],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("aime24", split="test")
+
+    assert calls == [(("math-ai/aime24",), {"split": "test"})]
+    assert len(examples) == 1
+    assert examples[0] == {
+        "example_id": "aime24-test-0",
+        "question": "Find x.",
+        "gold_answer": "113",
+        "metadata": {"subset": "aime24", "id": 61, "url": "https://example.com/aime24/61"},
+    }
+
+
+def test_load_task_aime25_returns_normalized_examples(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "problem": ["Find y."],
+            "answer": ["588"],
+            "id": ["1"],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("aime25", split="test")
+
+    assert calls == [(("math-ai/aime25",), {"split": "test"})]
+    assert len(examples) == 1
+    assert examples[0] == {
+        "example_id": "aime25-test-0",
+        "question": "Find y.",
+        "gold_answer": "588",
+        "metadata": {"subset": "aime25", "id": "1"},
+    }
+
+
 def test_load_task_gpqa_returns_deterministic_multiple_choice_examples(monkeypatch):
     eval_tasks = load_eval_tasks_module()
     raw_dataset = Dataset.from_dict(
@@ -168,6 +261,39 @@ def test_load_task_examples_have_required_fields(monkeypatch):
     assert isinstance(example["question"], str)
     assert isinstance(example["gold_answer"], str)
     assert isinstance(example["metadata"], dict)
+
+
+def test_load_task_ifeval_returns_prompt_and_instruction_metadata(monkeypatch):
+    eval_tasks = load_eval_tasks_module()
+    raw_dataset = Dataset.from_dict(
+        {
+            "prompt": ["Write exactly three words about cats."],
+            "instruction_id_list": [["length_constraints:number_words"]],
+            "kwargs": [[{"relation": "equal to", "num_words": 3}]],
+        }
+    )
+    calls = []
+
+    def fake_load_dataset(*args, **kwargs):
+        calls.append((args, kwargs))
+        return raw_dataset
+
+    monkeypatch.setattr(eval_tasks, "load_dataset", fake_load_dataset)
+
+    examples = eval_tasks.load_task("ifeval", split="test")
+
+    assert calls == [(("google/IFEval",), {"split": "train"})]
+    assert len(examples) == 1
+    assert examples[0] == {
+        "example_id": "ifeval-test-0",
+        "task_name": "ifeval",
+        "question": "Write exactly three words about cats.",
+        "gold_answer": "",
+        "metadata": {
+            "instruction_id_list": ["length_constraints:number_words"],
+            "kwargs": [{"relation": "equal to", "num_words": 3}],
+        },
+    }
 
 
 def test_load_task_limit_returns_exactly_requested_examples(monkeypatch):

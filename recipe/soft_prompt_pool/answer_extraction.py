@@ -91,7 +91,7 @@ def _extract_lighteval_targets(text, include_latex):
 
 
 def grade_with_lighteval(task_name, prediction_text, gold_answer):
-    if task_name not in {"gsm8k", "math", "math500", "minerva_math"}:
+    if task_name not in {"gsm8k", "math", "math500", "minerva_math", "aime24", "aime25"}:
         return None
 
     extracted_predictions = _extract_lighteval_targets(prediction_text, include_latex=True)
@@ -195,23 +195,34 @@ LM_EVAL_EXTRACTORS = {
     "math": _extract_math_with_lm_eval,
     "math500": _extract_math_with_lm_eval,
     "minerva_math": _extract_math_with_lm_eval,
+    "aime24": _extract_math_with_lm_eval,
+    "aime25": _extract_math_with_lm_eval,
 }
 
 
-def _extract_gpqa_answer(text):
-    answer_matches = re.findall(r"answer\s*:\s*\$?\s*([ABCD])\b", text, re.IGNORECASE)
+def _extract_multiple_choice_answer(text, labels):
+    label_pattern = "".join(labels)
+    answer_matches = re.findall(rf"answer\s*:\s*\$?\s*([{label_pattern}])\b", text, re.IGNORECASE)
     if answer_matches:
         return answer_matches[-1].upper()
 
-    choice_matches = re.findall(r"(?:^|\n)\s*(?:\(?([ABCD])\)?(?:[.)])?)\s*$", text, re.IGNORECASE)
+    choice_matches = re.findall(rf"(?:^|\n)\s*(?:\(?([{label_pattern}])\)?(?:[.)])?)\s*$", text, re.IGNORECASE)
     if choice_matches:
         return choice_matches[-1].upper()
 
-    trailing_matches = re.findall(r"\b([ABCD])\b", text.strip()[-80:])
+    trailing_matches = re.findall(rf"\b([{label_pattern}])\b", text.strip()[-80:])
     if trailing_matches:
         return trailing_matches[-1].upper()
 
     return None
+
+
+def _extract_amc_answer(text):
+    return _extract_multiple_choice_answer(text, "ABCDE")
+
+
+def _extract_gpqa_answer(text):
+    return _extract_multiple_choice_answer(text, "ABCD")
 
 
 def _looks_like_reasoning_trace(text):
@@ -247,11 +258,21 @@ def _normalize_gpqa_answer(text):
     return candidate
 
 
+def _normalize_amc_answer(text):
+    candidate = _extract_amc_answer(text)
+    if candidate is None:
+        return ""
+    return candidate
+
+
 LM_EVAL_NORMALIZERS = {
     "gsm8k": _normalize_gsm8k_answer,
     "math": _normalize_math_answer,
     "math500": _normalize_math_answer,
     "minerva_math": _normalize_math_answer,
+    "aime24": _normalize_math_answer,
+    "aime25": _normalize_math_answer,
+    "amc": _normalize_amc_answer,
     "gpqa": _normalize_gpqa_answer,
 }
 
@@ -298,8 +319,10 @@ def extract_final_answer(task_name, text):
 
     if task_name == "gsm8k":
         return _extract_gsm8k_fallback(text)
-    if task_name in {"math", "math500", "minerva_math"}:
+    if task_name in {"math", "math500", "minerva_math", "aime24", "aime25"}:
         return _extract_math_fallback(text)
+    if task_name == "amc":
+        return _extract_amc_answer(text)
     if task_name == "gpqa":
         return _extract_gpqa_answer(text)
     return _extract_gsm8k_fallback(text)
