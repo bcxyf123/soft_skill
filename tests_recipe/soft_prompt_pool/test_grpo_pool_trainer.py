@@ -1,5 +1,6 @@
 from recipe.soft_prompt_pool.config import DEFAULT_PREFIX_POOL, SoftPromptPoolModelConfig
 from recipe.soft_prompt_pool.grpo_pool_trainer import (
+    CoinFlipNetwork,
     build_grouped_rollout_adapter_ids,
     compute_diver_intrinsic_rewards,
     compute_merci_intrinsic_rewards,
@@ -60,15 +61,53 @@ class DummyQPhiModel:
 
 
 class DummyCallableQPhiModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0]))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def to(self, device):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(self.weight.to(device))
+        return self
+
     def __call__(self, **kwargs):
         torch = __import__("torch")
         return type("Output", (), {"logits": torch.tensor([[3.0, 0.0], [0.0, 3.0]])})()
 
 
 class DummyCallableCFNModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0]))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def to(self, device):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(self.weight.to(device))
+        return self
+
     def __call__(self, **kwargs):
         torch = __import__("torch")
         return type("Output", (), {"rewards": torch.tensor([0.25, 1.0, 4.0])})()
+
+
+class DummyBF16HiddenStateModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0], dtype=torch.bfloat16))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def __call__(self, **kwargs):
+        torch = __import__("torch")
+        hidden_state = torch.ones((1, 2, 3), dtype=torch.bfloat16)
+        return type("Output", (), {"hidden_states": [hidden_state]})()
 
 
 class DummyQPhiTokenizer:
@@ -212,12 +251,23 @@ def test_compute_merci_intrinsic_rewards_averages_completion_token_bonus():
     assert torch.allclose(rewards, torch.tensor([torch.sqrt(torch.tensor(2.5))]))
 
 
+def test_coin_flip_network_casts_hidden_states_to_head_dtype():
+    torch = __import__("torch")
+    model = CoinFlipNetwork(DummyBF16HiddenStateModel(), hidden_size=3, output_dim=2)
+
+    output = model(input_ids=torch.tensor([[1, 2]]), attention_mask=torch.tensor([[1, 1]]))
+
+    assert output.dtype == model.trainable_head.weight.dtype
+    assert output.shape == (1, 2, 2)
+
+
 def test_compute_q_phi_logits_tokenizes_without_reentering_generation_prepare_inputs():
     from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
 
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.q_phi_model = DummyQPhiModel()
     trainer.q_phi_processing_class = DummyQPhiTokenizer()
+    trainer.accelerator = DummyAccelerator(None)
 
     logits = trainer._compute_q_phi_logits([{"adapter_id": 0}], ["prompt"], ["completion"])
 
@@ -258,12 +308,14 @@ def test_calculate_rewards_keeps_task_reward_column_separate_from_q_phi_intrinsi
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = False
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
     trainer.q_phi_optimizer = None
     trainer.model = DummyModel(training=True)
     trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer.accelerator = DummyAccelerator(None)
     trainer._metrics = {"train": collections.defaultdict(list)}
 
     rewards = trainer._calculate_rewards(
@@ -294,12 +346,14 @@ def test_calculate_rewards_masks_q_phi_intrinsic_for_failed_samples(monkeypatch)
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = True
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
     trainer.q_phi_optimizer = None
     trainer.model = DummyModel(training=True)
     trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer.accelerator = DummyAccelerator(None)
     trainer._metrics = {"train": collections.defaultdict(list)}
 
     rewards = trainer._calculate_rewards(
@@ -577,7 +631,9 @@ def test_prefix_pool_main_allows_diver_intrinsic_without_q_phi_model(monkeypatch
     captured = {}
 
     def fake_load_dataset(*args, **kwargs):
-        return [{"problem": "Compute 1 + 1.", "solution": "\\boxed{2}"}]
+        from datasets import Dataset
+
+        return Dataset.from_list([{"problem": "Compute 1 + 1.", "solution": "\\boxed{2}"}])
 
     class DummyTokenizer:
         pad_token = "<pad>"

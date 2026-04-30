@@ -64,6 +64,7 @@ class CoinFlipNetwork(torch.nn.Module):
                 output_hidden_states=True,
             )
             last_hidden_state = outputs.hidden_states[-1]
+        last_hidden_state = last_hidden_state.to(self.trainable_head.weight.dtype)
         return torch.clamp(self.trainable_head(last_hidden_state), min=-5.0, max=5.0)
 
 
