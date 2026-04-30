@@ -43,6 +43,30 @@ def diver_intrinsic(prompts, completions, **kwargs):
     return [0.0] * len(prompts)
 
 
+def merci_intrinsic(prompts, completions, **kwargs):
+    return [0.0] * len(prompts)
+
+
+class CoinFlipNetwork(torch.nn.Module):
+    def __init__(self, base_model, hidden_size: int, output_dim: int):
+        super().__init__()
+        self.base_model = base_model
+        self.output_dim = output_dim
+        self.trainable_head = torch.nn.Linear(hidden_size, output_dim)
+        for parameter in self.base_model.parameters():
+            parameter.requires_grad_(False)
+
+    def forward(self, input_ids, attention_mask=None):
+        with torch.no_grad():
+            outputs = self.base_model(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                output_hidden_states=True,
+            )
+            last_hidden_state = outputs.hidden_states[-1]
+        return torch.clamp(self.trainable_head(last_hidden_state), min=-5.0, max=5.0)
+
+
 def _completion_to_text(completion):
     if isinstance(completion, str):
         return completion
@@ -96,6 +120,22 @@ def compute_diver_intrinsic_rewards(completions, num_generations: int, device=No
     return torch.tensor(rewards, device=device, dtype=torch.float32)
 
 
+def compute_merci_intrinsic_rewards(cfn_outputs, attention_mask, completion_ids_list):
+    squared_magnitude = torch.norm(cfn_outputs, p=2, dim=-1) ** 2
+    token_bonuses = squared_magnitude / cfn_outputs.size(-1)
+    rewards = []
+    for row_index, completion_ids in enumerate(completion_ids_list):
+        completion_length = len(completion_ids)
+        valid_length = int(attention_mask[row_index].sum().item())
+        start_index = max(valid_length - completion_length, 0)
+        completion_bonus = token_bonuses[row_index, start_index:valid_length]
+        if completion_bonus.numel() == 0:
+            rewards.append(token_bonuses.new_tensor(0.0))
+        else:
+            rewards.append(torch.sqrt(completion_bonus.mean()))
+    return torch.stack(rewards).detach()
+
+
 def build_grouped_rollout_adapter_ids(adapter_ids, num_generations: int, device=None):
     if len(adapter_ids) % num_generations != 0:
         raise ValueError("The rollout batch size must be divisible by num_generations.")
@@ -121,6 +161,8 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         q_phi_model=None,
         q_phi_processing_class=None,
         q_phi_optimizer=None,
+        cfn_model=None,
+        cfn_processing_class=None,
         intrinsic_reward_weight: float = 0.0,
         intrinsic_reward_method: str = "q_phi",
         intrinsic_reward_success_only: bool = False,
@@ -137,6 +179,8 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         self.q_phi_model = q_phi_model
         self.q_phi_processing_class = q_phi_processing_class
         self.q_phi_optimizer = q_phi_optimizer
+        self.cfn_model = cfn_model
+        self.cfn_processing_class = cfn_processing_class
         self.intrinsic_reward_weight = float(intrinsic_reward_weight)
         self.intrinsic_reward_method = intrinsic_reward_method
         self.intrinsic_reward_success_only = intrinsic_reward_success_only
@@ -150,18 +194,26 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             reward_funcs = kwargs["reward_funcs"]
             if not isinstance(reward_funcs, list):
                 reward_funcs = [reward_funcs]
-            intrinsic_reward_func = q_phi_intrinsic if self.intrinsic_reward_method == "q_phi" else diver_intrinsic
+            intrinsic_reward_func = {
+                "q_phi": q_phi_intrinsic,
+                "diver": diver_intrinsic,
+                "merci": merci_intrinsic,
+            }[self.intrinsic_reward_method]
             kwargs["reward_funcs"] = reward_funcs + [intrinsic_reward_func]
 
         super().__init__(*args, **kwargs)
-        if self.intrinsic_reward_method not in {"q_phi", "diver"}:
-            raise ValueError("intrinsic_reward_method must be 'q_phi' or 'diver'.")
+        if self.intrinsic_reward_method not in {"q_phi", "diver", "merci"}:
+            raise ValueError("intrinsic_reward_method must be 'q_phi', 'diver', or 'merci'.")
         if self.intrinsic_reward_weight != 0.0 and self.intrinsic_reward_method == "q_phi" and self.q_phi_model is None:
             raise ValueError("q_phi_model is required when intrinsic_reward_weight is nonzero.")
+        if self.intrinsic_reward_weight != 0.0 and self.intrinsic_reward_method == "merci" and self.cfn_model is None:
+            raise ValueError("cfn_model is required when intrinsic_reward_method is 'merci'.")
         if self.intrinsic_reward_weight != 0.0:
             self.reward_weights[-1] = self.intrinsic_reward_weight
         if self.q_phi_model is not None:
             self.q_phi_model.to(self.accelerator.device)
+        if self.cfn_model is not None:
+            self.cfn_model.to(self.accelerator.device)
         if self.max_completion_length_eval is None:
             self.max_completion_length_eval = self.max_completion_length
 
@@ -192,6 +244,19 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         if self.q_phi_model is None or not torch.cuda.is_available():
             return
         self.q_phi_model.to("cpu")
+        torch.cuda.empty_cache()
+
+    def _ensure_cfn_model_on_device(self):
+        if self.cfn_model is None:
+            return
+        cfn_device = next(self.cfn_model.parameters()).device
+        if cfn_device != self.accelerator.device:
+            self.cfn_model.to(self.accelerator.device)
+
+    def _offload_cfn_model(self):
+        if self.cfn_model is None or not torch.cuda.is_available():
+            return
+        self.cfn_model.to("cpu")
         torch.cuda.empty_cache()
 
     def _current_generation_adapter_ids(self, batch_size: int, device=None):
@@ -375,6 +440,29 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
         q_phi_output = self.q_phi_model(**q_phi_inputs)
         return q_phi_output.logits
 
+    def _compute_cfn_rewards(self, prompts, completions, completion_ids_list):
+        self._ensure_cfn_model_on_device()
+        if self.cfn_processing_class is None:
+            cfn_output = self.cfn_model(prompts=prompts, completions=completions, completion_ids=completion_ids_list)
+            return cfn_output.rewards.to(self.accelerator.device)
+
+        texts = [_completion_to_text(prompt) + _completion_to_text(completion) for prompt, completion in zip(prompts, completions, strict=True)]
+        cfn_inputs = self.cfn_processing_class(
+            text=texts,
+            return_tensors="pt",
+            padding=True,
+            padding_side="right",
+            add_special_tokens=False,
+        )
+        cfn_device = next(self.cfn_model.parameters()).device
+        cfn_inputs = {key: value.to(cfn_device) for key, value in cfn_inputs.items()}
+        cfn_outputs = self.cfn_model(**cfn_inputs)
+        return compute_merci_intrinsic_rewards(
+            cfn_outputs,
+            cfn_inputs["attention_mask"],
+            completion_ids_list,
+        ).to(self.accelerator.device)
+
     def _calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
         rewards_per_func = super()._calculate_rewards(inputs, prompts, completions, completion_ids_list)
         if self.intrinsic_reward_weight == 0.0:
@@ -398,6 +486,20 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             if self.intrinsic_reward_success_only:
                 intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
             rewards_per_func[:, -1] = intrinsic_rewards
+            return rewards_per_func
+
+        if self.intrinsic_reward_method == "merci":
+            with torch.no_grad():
+                intrinsic_rewards = self._compute_cfn_rewards(prompts, completions, completion_ids_list).to(
+                    rewards_per_func.device
+                )
+
+            mode = "train" if self.model.training else "eval"
+            self._metrics[mode]["rewards/merci_intrinsic_raw/mean"].append(intrinsic_rewards.mean().item())
+            if self.intrinsic_reward_success_only:
+                intrinsic_rewards = intrinsic_rewards * (task_rewards > 0).to(intrinsic_rewards.dtype)
+            rewards_per_func[:, -1] = intrinsic_rewards.detach()
+            self._offload_cfn_model()
             return rewards_per_func
 
         adapter_ids = torch.tensor([example["adapter_id"] for example in inputs], device=rewards_per_func.device)
@@ -549,3 +651,5 @@ class SoftPromptPoolGRPOTrainer(GRPOTrainer):
             self.q_phi_model.save_pretrained(os.path.join(output_dir, "q_phi"))
             if self.q_phi_processing_class is not None:
                 self.q_phi_processing_class.save_pretrained(os.path.join(output_dir, "q_phi"))
+        if self.cfn_model is not None:
+            torch.save(self.cfn_model.trainable_head.state_dict(), os.path.join(output_dir, "cfn_head.pt"))

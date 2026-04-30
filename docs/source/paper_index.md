@@ -198,6 +198,21 @@ python -m recipe.soft_prompt_pool.main_grpo_prefix_pool \
     --intrinsic-reward-success-only
 ```
 
+### Count Counts: Motivating Exploration in LLM Reasoning with Count-Based Intrinsic Rewards
+
+**📜 Paper**: https://huggingface.co/papers/9xIBbfItGP
+
+MERCI adds a count-based intrinsic reward to reasoning RL by scoring generated trajectories with a Coin Flipping Network (CFN). In the soft prompt pool recipe, this can be used as a baseline intrinsic reward for prefix-pool GRPO:
+
+```bash
+python -m recipe.soft_prompt_pool.main_grpo_prefix_pool \
+    --model-name-or-path <model> \
+    --output-dir <output> \
+    --intrinsic-reward-method merci \
+    --intrinsic-reward-weight 0.1 \
+    --cfn-model-name-or-path <model>
+```
+
 ### Beyond the 80/20 Rule: High-Entropy Minority Tokens Drive Effective Reinforcement Learning for LLM Reasoning
 
 **📜 Paper**: https://huggingface.co/papers/2506.01939

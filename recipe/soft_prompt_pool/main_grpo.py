@@ -56,8 +56,11 @@ def build_parser():
     parser.add_argument("--q-phi-model-name-or-path")
     parser.add_argument("--q-phi-tokenizer-name-or-path")
     parser.add_argument("--q-phi-learning-rate", type=float, default=0.0)
+    parser.add_argument("--cfn-model-name-or-path")
+    parser.add_argument("--cfn-tokenizer-name-or-path")
+    parser.add_argument("--cfn-output-dim", type=int, default=128)
     parser.add_argument("--intrinsic-reward-weight", type=float, default=0.0)
-    parser.add_argument("--intrinsic-reward-method", choices=["q_phi", "diver"], default="q_phi")
+    parser.add_argument("--intrinsic-reward-method", choices=["q_phi", "diver", "merci"], default="q_phi")
     parser.add_argument(
         "--intrinsic-reward-success-only",
         "--intrinsic-reward-only-on-success",
