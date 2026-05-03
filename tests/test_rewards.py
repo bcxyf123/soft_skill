@@ -150,6 +150,56 @@ class TestAccuracyReward:
         assert not exceptions, f"accuracy_reward raised in worker thread: {exceptions[0]}"
         assert results == [1.0]
 
+    @require_math_latex
+    def test_accuracy_reward_skips_gold_parse_timeout(self, monkeypatch):
+        """Test accuracy_reward skips examples when gold parsing times out."""
+        from math_verify.errors import TimeoutException
+
+        from trl.rewards import accuracy_rewards
+
+        def timeout_parse(*args, **kwargs):
+            raise TimeoutException("Operation timed out!")
+
+        monkeypatch.setattr(accuracy_rewards, "parse", timeout_parse)
+        rewards = accuracy_reward([[{"content": r"\boxed{1}"}]], ["1"])
+        assert rewards == [None]
+
+    @require_math_latex
+    def test_accuracy_reward_marks_answer_timeout_incorrect(self, monkeypatch):
+        """Test accuracy_reward returns zero when answer parsing times out."""
+        from math_verify.errors import TimeoutException
+
+        from trl.rewards import accuracy_rewards
+
+        calls = 0
+
+        def timeout_answer_parse(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return ["gold"]
+            raise TimeoutException("Operation timed out!")
+
+        monkeypatch.setattr(accuracy_rewards, "parse", timeout_answer_parse)
+        rewards = accuracy_reward([[{"content": r"\boxed{1}"}]], ["1"])
+        assert rewards == [0.0]
+
+    @require_math_latex
+    def test_accuracy_reward_marks_verify_timeout_incorrect(self, monkeypatch):
+        """Test accuracy_reward returns zero when verification times out."""
+        from math_verify.errors import TimeoutException
+
+        from trl.rewards import accuracy_rewards
+
+        monkeypatch.setattr(accuracy_rewards, "parse", lambda *args, **kwargs: ["parsed"])
+
+        def timeout_verify(*args, **kwargs):
+            raise TimeoutException("Operation timed out!")
+
+        monkeypatch.setattr(accuracy_rewards, "verify", timeout_verify)
+        rewards = accuracy_reward([[{"content": r"\boxed{1}"}]], ["1"])
+        assert rewards == [0.0]
+
 
 class TestReasoningAccuracyReward:
     @require_math_latex

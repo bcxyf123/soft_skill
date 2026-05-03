@@ -22,7 +22,7 @@ import threading
 from collections.abc import Mapping, Sequence, Sized
 from contextlib import contextmanager
 from dataclasses import dataclass
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from itertools import accumulate
 from typing import TypeVar
 
@@ -59,6 +59,16 @@ if is_rich_available():
     from rich.panel import Panel
     from rich.table import Table
     from rich.text import Text
+
+
+def _get_trl_version() -> str:
+    try:
+        return version("trl")
+    except PackageNotFoundError:
+        version_file = os.path.join(os.path.dirname(__file__), "..", "..", "VERSION")
+        with open(version_file, encoding="utf-8") as f:
+            return f.read().strip()
+
 
 if is_comet_available():
     import comet_ml
@@ -366,7 +376,7 @@ def generate_model_card(
         trainer_citation=trainer_citation,
         paper_title=paper_title,
         paper_id=paper_id,
-        trl_version=version("trl"),
+        trl_version=_get_trl_version(),
         transformers_version=version("transformers"),
         pytorch_version=version("torch"),
         datasets_version=version("datasets"),

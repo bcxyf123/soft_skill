@@ -28,7 +28,11 @@ save_example_traces_jsonl = _eval_report.save_example_traces_jsonl
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Run recipe-local soft prompt pool reasoning evaluation.")
-    parser.add_argument("--task", required=True, choices=["gsm8k", "math", "math500", "minerva_math", "gpqa"])
+    parser.add_argument(
+        "--task",
+        required=True,
+        choices=["gsm8k", "math", "math500", "minerva_math", "amc", "aime24", "aime25", "gpqa", "ifeval"],
+    )
     parser.add_argument("--mode", required=True, choices=["base", "single_prompt", "best_single", "selector", "oracle"])
     parser.add_argument("--base_model_path", required=True)
     parser.add_argument("--prompt_pool_checkpoint")
@@ -47,11 +51,17 @@ def build_parser():
     parser.add_argument("--num_rollouts_per_example", type=int, default=8)
     parser.add_argument("--selector", default="random")
     parser.add_argument("--precomputed_prompt_ids_jsonl")
+    parser.add_argument("--use_cache", action="store_true")
     return parser
 
 
 def _build_metadata(args):
-    judge_backend = "custom_exact_match" if args.task == "gpqa" else "lighteval_math_scorer"
+    if args.task in {"amc", "gpqa"}:
+        judge_backend = "custom_exact_match"
+    elif args.task == "ifeval":
+        judge_backend = "ifeval_instruction_registry"
+    else:
+        judge_backend = "lighteval_math_scorer"
     return {
         "task": args.task,
         "mode": args.mode,
@@ -140,11 +150,26 @@ def _extract_traces(result, args):
     return []
 
 
+def _load_cached_summary(output_dir):
+    summary_path = output_dir / "summary.json"
+    traces_path = output_dir / "traces.jsonl"
+    if not summary_path.exists() or not traces_path.exists():
+        return None
+
+    print(f"Using cached eval output from {output_dir}", flush=True)
+    return json.loads(summary_path.read_text())
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.use_cache:
+        cached_summary = _load_cached_summary(output_dir)
+        if cached_summary is not None:
+            return
 
     task_examples = load_task(args.task, split=args.split)
     if args.start_index:

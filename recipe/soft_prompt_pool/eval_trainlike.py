@@ -31,7 +31,7 @@ def build_parser():
         "--tasks",
         nargs="+",
         default=["gsm8k", "math500"],
-        choices=["gsm8k", "math", "math500", "minerva_math", "gpqa"],
+        choices=["gsm8k", "math", "math500", "minerva_math", "amc", "aime24", "aime25", "gpqa", "ifeval"],
     )
     parser.add_argument("--base_model_path", required=True)
     parser.add_argument("--prompt_pool_checkpoint", required=True)
@@ -47,6 +47,7 @@ def build_parser():
     parser.add_argument("--top_p", type=float, default=0.8)
     parser.add_argument("--top_k", type=int, default=20)
     parser.add_argument("--repetition_penalty", type=float, default=1.1)
+    parser.add_argument("--use_cache", action="store_true")
     return parser
 
 
@@ -64,7 +65,12 @@ def _load_task_slice(task_name, split, start_index, limit):
 
 
 def _build_metadata(args, task_name, prompt_ids):
-    judge_backend = "custom_exact_match" if task_name == "gpqa" else "lighteval_math_scorer"
+    if task_name in {"amc", "gpqa"}:
+        judge_backend = "custom_exact_match"
+    elif task_name == "ifeval":
+        judge_backend = "ifeval_instruction_registry"
+    else:
+        judge_backend = "lighteval_math_scorer"
     return {
         "task": task_name,
         "mode": "prompt_pool_rollout",
@@ -87,6 +93,17 @@ def _build_metadata(args, task_name, prompt_ids):
             "rollouts_per_prompt": args.rollouts_per_prompt,
         },
     }
+
+
+def _load_cached_summary(output_dir, task_name):
+    task_output_dir = output_dir / task_name
+    summary_path = task_output_dir / "summary.json"
+    traces_path = task_output_dir / "traces.jsonl"
+    if not summary_path.exists() or not traces_path.exists():
+        return None
+
+    print(f"Using cached eval output from {task_output_dir}", flush=True)
+    return json.loads(summary_path.read_text())
 
 
 def _run_task(runner, task_name, task_examples, args, prompt_ids, output_dir):
@@ -126,6 +143,12 @@ def main(argv=None):
 
     summaries = []
     for task_name in args.tasks:
+        if args.use_cache:
+            cached_summary = _load_cached_summary(output_dir, task_name)
+            if cached_summary is not None:
+                summaries.append(cached_summary)
+                continue
+
         print(f"Running {task_name} with {len(prompt_ids)} prompts x {args.rollouts_per_prompt} rollouts", flush=True)
         task_examples = _load_task_slice(task_name, args.split, args.start_index, args.limit)
         summaries.append(_run_task(runner, task_name, task_examples, args, prompt_ids, output_dir))

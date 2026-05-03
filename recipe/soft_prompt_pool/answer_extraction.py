@@ -91,7 +91,7 @@ def _extract_lighteval_targets(text, include_latex):
 
 
 def grade_with_lighteval(task_name, prediction_text, gold_answer):
-    if task_name not in {"gsm8k", "math", "math500", "minerva_math"}:
+    if task_name not in {"gsm8k", "math", "math500", "minerva_math", "aime24", "aime25"}:
         return None
 
     extracted_predictions = _extract_lighteval_targets(prediction_text, include_latex=True)
@@ -128,37 +128,51 @@ def _extract_boxed_content(text):
     return boxed.strip()
 
 
-def _extract_gsm8k_with_lm_eval(text):
-    lighteval_target = _extract_first_lighteval_target(text)
-    if lighteval_target is not None:
-        return lighteval_target
+def _extract_gsm8k_numeric_answer(text):
+    boxed = _extract_boxed_content(text)
+    candidate = boxed if boxed is not None else text
 
-    regex_filter_cls = _load_lm_eval_object("lm_eval.filters.extraction", "RegexFilter")
-    if regex_filter_cls is None:
+    matches = re.findall(r"-?\$?\d[\d,]*(?:\.\d+)?", candidate)
+    if not matches:
         return None
+    return matches[-1].replace("$", "").replace(",", "")
 
-    strict_filter = regex_filter_cls(regex_pattern=GSM8K_STRICT_ANSWER_PATTERN, fallback="[invalid]")
-    strict_match = strict_filter.apply([[text]], [{}])[0][0]
-    if strict_match != "[invalid]":
-        return strict_match
 
-    hash_filter = regex_filter_cls(regex_pattern=r"####\s*(\-?[0-9\.\,]+)", fallback="[invalid]")
-    hash_match = hash_filter.apply([[text]], [{}])[0][0]
-    if hash_match != "[invalid]":
-        return hash_match
+def _extract_gsm8k_with_lm_eval(text):
+    regex_filter_cls = _load_lm_eval_object("lm_eval.filters.extraction", "RegexFilter")
+    if regex_filter_cls is not None:
+        strict_filter = regex_filter_cls(regex_pattern=GSM8K_STRICT_ANSWER_PATTERN, fallback="[invalid]")
+        strict_match = strict_filter.apply([[text]], [{}])[0][0]
+        if strict_match != "[invalid]":
+            return strict_match
+
+        hash_filter = regex_filter_cls(regex_pattern=r"#{3,4}\s*(\-?\$?[0-9\.\,]+)", fallback="[invalid]")
+        hash_match = hash_filter.apply([[text]], [{}])[0][0]
+        if hash_match != "[invalid]":
+            return hash_match.replace("$", "").replace(",", "")
+
+    numeric_answer = _extract_gsm8k_numeric_answer(text)
+    if numeric_answer is not None:
+        return numeric_answer
 
     # Let local task fallback handle fraction-style answers such as `3/5`.
     if re.search(r"Final answer:\s*[-+]?\d+\s*/\s*\d+", text, re.IGNORECASE):
         return None
 
-    flexible_filter = regex_filter_cls(
-        regex_pattern=GSM8K_FLEXIBLE_ANSWER_PATTERN,
-        group_select=-1,
-        fallback="[invalid]",
-    )
-    flexible_match = flexible_filter.apply([[text]], [{}])[0][0]
-    if flexible_match != "[invalid]":
-        return flexible_match
+    if regex_filter_cls is not None:
+        flexible_filter = regex_filter_cls(
+            regex_pattern=GSM8K_FLEXIBLE_ANSWER_PATTERN,
+            group_select=-1,
+            fallback="[invalid]",
+        )
+        flexible_match = flexible_filter.apply([[text]], [{}])[0][0]
+        if flexible_match != "[invalid]":
+            return flexible_match.replace("$", "").replace(",", "")
+
+    lighteval_target = _extract_first_lighteval_target(text)
+    if lighteval_target is not None:
+        numeric_answer = _extract_gsm8k_numeric_answer(lighteval_target)
+        return numeric_answer if numeric_answer is not None else lighteval_target
 
     return None
 
@@ -195,23 +209,34 @@ LM_EVAL_EXTRACTORS = {
     "math": _extract_math_with_lm_eval,
     "math500": _extract_math_with_lm_eval,
     "minerva_math": _extract_math_with_lm_eval,
+    "aime24": _extract_math_with_lm_eval,
+    "aime25": _extract_math_with_lm_eval,
 }
 
 
-def _extract_gpqa_answer(text):
-    answer_matches = re.findall(r"answer\s*:\s*\$?\s*([ABCD])\b", text, re.IGNORECASE)
+def _extract_multiple_choice_answer(text, labels):
+    label_pattern = "".join(labels)
+    answer_matches = re.findall(rf"answer\s*:\s*\$?\s*([{label_pattern}])\b", text, re.IGNORECASE)
     if answer_matches:
         return answer_matches[-1].upper()
 
-    choice_matches = re.findall(r"(?:^|\n)\s*(?:\(?([ABCD])\)?(?:[.)])?)\s*$", text, re.IGNORECASE)
+    choice_matches = re.findall(rf"(?:^|\n)\s*(?:\(?([{label_pattern}])\)?(?:[.)])?)\s*$", text, re.IGNORECASE)
     if choice_matches:
         return choice_matches[-1].upper()
 
-    trailing_matches = re.findall(r"\b([ABCD])\b", text.strip()[-80:])
+    trailing_matches = re.findall(rf"\b([{label_pattern}])\b", text.strip()[-80:])
     if trailing_matches:
         return trailing_matches[-1].upper()
 
     return None
+
+
+def _extract_amc_answer(text):
+    return _extract_multiple_choice_answer(text, "ABCDE")
+
+
+def _extract_gpqa_answer(text):
+    return _extract_multiple_choice_answer(text, "ABCD")
 
 
 def _looks_like_reasoning_trace(text):
@@ -247,11 +272,21 @@ def _normalize_gpqa_answer(text):
     return candidate
 
 
+def _normalize_amc_answer(text):
+    candidate = _extract_amc_answer(text)
+    if candidate is None:
+        return ""
+    return candidate
+
+
 LM_EVAL_NORMALIZERS = {
     "gsm8k": _normalize_gsm8k_answer,
     "math": _normalize_math_answer,
     "math500": _normalize_math_answer,
     "minerva_math": _normalize_math_answer,
+    "aime24": _normalize_math_answer,
+    "aime25": _normalize_math_answer,
+    "amc": _normalize_amc_answer,
     "gpqa": _normalize_gpqa_answer,
 }
 
@@ -264,8 +299,12 @@ def _extract_with_benchmark_logic(task_name, text):
 
 
 def _extract_gsm8k_fallback(text):
+    numeric_answer = _extract_gsm8k_numeric_answer(text)
+    if numeric_answer is not None:
+        return numeric_answer
+
     for pattern in (
-        r"####\s*(.+)$",
+        r"#{3,4}\s*(.+)$",
         r"Final answer:\s*(.+)$",
         r"The answer is\s*(.+?)(?:[.\n]|$)",
     ):
@@ -298,8 +337,10 @@ def extract_final_answer(task_name, text):
 
     if task_name == "gsm8k":
         return _extract_gsm8k_fallback(text)
-    if task_name in {"math", "math500", "minerva_math"}:
+    if task_name in {"math", "math500", "minerva_math", "aime24", "aime25"}:
         return _extract_math_fallback(text)
+    if task_name == "amc":
+        return _extract_amc_answer(text)
     if task_name == "gpqa":
         return _extract_gpqa_answer(text)
     return _extract_gsm8k_fallback(text)

@@ -188,7 +188,7 @@ class SoftPromptPoolEvalRunner:
     def _build_user_prompt(self, example):
         question = example["question"].strip()
         task_name = self._infer_task_name(example)
-        if task_name == "gpqa":
+        if task_name in {"amc", "gpqa", "ifeval"}:
             return question
         if task_name == "gsm8k":
             instruction = GSM8K_INSTRUCTION_FOLLOWING
@@ -400,7 +400,12 @@ class SoftPromptPoolEvalRunner:
         return self._generate_batch_hf(examples, adapter_name=adapter_name)
 
     def _score_generated_example(self, example, prompt_text, prediction_text, output_tokens, prompt_id=None):
-        example_result = score_example(self._infer_task_name(example), prediction_text, example["gold_answer"])
+        example_result = score_example(
+            self._infer_task_name(example),
+            prediction_text,
+            example["gold_answer"],
+            example=example,
+        )
         example_result.update(
             {
                 "example_id": example["example_id"],

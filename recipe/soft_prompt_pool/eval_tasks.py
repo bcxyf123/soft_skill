@@ -107,6 +107,53 @@ def normalize_minerva_math_example(raw_example, index, split):
     }
 
 
+def normalize_amc_example(raw_example, index, split):
+    metadata = {"subset": "amc12-full"}
+    if "difficulty" in raw_example and raw_example["difficulty"] is not None:
+        metadata["difficulty"] = raw_example["difficulty"]
+    if "problem_id" in raw_example and raw_example["problem_id"] is not None:
+        metadata["problem_id"] = raw_example["problem_id"]
+
+    instruction = (
+        "Answer the following multiple choice question. The last line of your response should be of the following "
+        "format: 'Answer: $LETTER' (without quotes) where LETTER is one of ABCDE. Think step by step before answering."
+    )
+    return {
+        "example_id": f"amc-{split}-{index}",
+        "question": f"{instruction}\n\n{raw_example['question'].strip()}",
+        "gold_answer": raw_example["answer"].strip(),
+        "metadata": metadata,
+    }
+
+
+def normalize_aime24_example(raw_example, index, split):
+    metadata = {"subset": "aime24"}
+    if "id" in raw_example and raw_example["id"] is not None:
+        metadata["id"] = raw_example["id"]
+    if "url" in raw_example and raw_example["url"] is not None:
+        metadata["url"] = raw_example["url"]
+
+    return {
+        "example_id": f"aime24-{split}-{index}",
+        "question": raw_example["problem"],
+        "gold_answer": _normalize_math_gold_answer(raw_example["solution"]),
+        "metadata": metadata,
+    }
+
+
+def normalize_aime25_example(raw_example, index, split):
+    metadata = {"subset": "aime25"}
+    if "id" in raw_example and raw_example["id"] is not None:
+        metadata["id"] = raw_example["id"]
+
+    return {
+        "example_id": f"aime25-{split}-{index}",
+        "question": raw_example["problem"],
+        "gold_answer": _normalize_math_gold_answer(raw_example["answer"]),
+        "metadata": metadata,
+    }
+
+
 def normalize_gpqa_example(raw_example, index, split):
     gold_index = random.Random(index).randrange(4)
     choices = [
@@ -138,6 +185,20 @@ def normalize_gpqa_example(raw_example, index, split):
     }
 
 
+def normalize_ifeval_example(raw_example, index, split):
+    metadata = {
+        "instruction_id_list": list(raw_example["instruction_id_list"]),
+        "kwargs": list(raw_example["kwargs"]),
+    }
+    return {
+        "example_id": f"ifeval-{split}-{index}",
+        "task_name": "ifeval",
+        "question": raw_example["prompt"],
+        "gold_answer": "",
+        "metadata": metadata,
+    }
+
+
 def load_task(task_name, split="test", limit=None):
     if task_name == "gsm8k":
         dataset = load_dataset("openai/gsm8k", "main", split=split)
@@ -153,10 +214,24 @@ def load_task(task_name, split="test", limit=None):
         examples = [
             normalize_minerva_math_example(raw_example, index, split) for index, raw_example in enumerate(dataset)
         ]
+    elif task_name == "amc":
+        dataset_split = "train" if split == "test" else split
+        dataset = load_dataset("edev2000/amc12-full", split=dataset_split)
+        examples = [normalize_amc_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
+    elif task_name == "aime24":
+        dataset = load_dataset("math-ai/aime24", split=split)
+        examples = [normalize_aime24_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
+    elif task_name == "aime25":
+        dataset = load_dataset("math-ai/aime25", split=split)
+        examples = [normalize_aime25_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
     elif task_name == "gpqa":
         dataset_split = "train" if split == "test" else split
         dataset = load_dataset("Idavidrein/gpqa", "gpqa_diamond", split=dataset_split, token=True)
         examples = [normalize_gpqa_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
+    elif task_name == "ifeval":
+        dataset_split = "train" if split == "test" else split
+        dataset = load_dataset("google/IFEval", split=dataset_split)
+        examples = [normalize_ifeval_example(raw_example, index, split) for index, raw_example in enumerate(dataset)]
     else:
         raise ValueError(f"Unsupported task name: {task_name}")
 

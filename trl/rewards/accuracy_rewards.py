@@ -21,6 +21,9 @@ from ..import_utils import is_math_verify_available
 if is_math_verify_available():
     from latex2sympy2_extended import NormalizationConfig
     from math_verify import LatexExtractionConfig, parse, verify
+    from math_verify.errors import TimeoutException
+else:
+    TimeoutException = TimeoutError
 
 
 def accuracy_reward(completions: list[list[dict[str, str]]], solution: list[str], **kwargs) -> list[float | None]:
@@ -69,23 +72,30 @@ def accuracy_reward(completions: list[list[dict[str, str]]], solution: list[str]
         logging.getLogger("math_verify.grader").setLevel(logging.ERROR)
 
     for content, sol in zip(contents, solution, strict=True):
-        gold_parsed = parse(sol, parsing_timeout=parsing_timeout)
+        try:
+            gold_parsed = parse(sol, parsing_timeout=parsing_timeout)
+        except TimeoutException:
+            rewards.append(None)
+            continue
         if len(gold_parsed) != 0:
             # We require the answer to be provided in correct latex (no malformed operators)
-            answer_parsed = parse(
-                content,
-                extraction_config=[
-                    LatexExtractionConfig(
-                        normalization_config=NormalizationConfig(units=True),
-                        # Ensures that boxed is tried first
-                        boxed_match_priority=0,
-                        try_extract_without_anchor=False,
-                    )
-                ],
-                extraction_mode="first_match",
-                parsing_timeout=parsing_timeout,
-            )
-            reward = float(verify(gold_parsed, answer_parsed, timeout_seconds=verify_timeout))
+            try:
+                answer_parsed = parse(
+                    content,
+                    extraction_config=[
+                        LatexExtractionConfig(
+                            normalization_config=NormalizationConfig(units=True),
+                            # Ensures that boxed is tried first
+                            boxed_match_priority=0,
+                            try_extract_without_anchor=False,
+                        )
+                    ],
+                    extraction_mode="first_match",
+                    parsing_timeout=parsing_timeout,
+                )
+                reward = float(verify(gold_parsed, answer_parsed, timeout_seconds=verify_timeout))
+            except TimeoutException:
+                reward = 0.0
         else:
             # If the gold solution cannot be parsed, we assign `None` to skip this example
             reward = None
@@ -181,24 +191,31 @@ def reasoning_accuracy_reward(
             rewards.append(0.0)
             continue
 
-        gold_parsed = parse(sol, parsing_timeout=parsing_timeout)
+        try:
+            gold_parsed = parse(sol, parsing_timeout=parsing_timeout)
+        except TimeoutException:
+            rewards.append(None)
+            continue
         if len(gold_parsed) != 0:
             # We require the answer to be provided in correct latex (no malformed operators)
-            answer_parsed = parse(
-                content,
-                extraction_config=[
-                    LatexExtractionConfig(
-                        boxed_match_priority=0,
-                        normalization_config=NormalizationConfig(
-                            units=True,
-                        ),
-                        try_extract_without_anchor=False,
-                    )
-                ],
-                extraction_mode="first_match",
-                parsing_timeout=parsing_timeout,
-            )
-            reward = float(verify(gold_parsed, answer_parsed, timeout_seconds=verify_timeout))
+            try:
+                answer_parsed = parse(
+                    content,
+                    extraction_config=[
+                        LatexExtractionConfig(
+                            boxed_match_priority=0,
+                            normalization_config=NormalizationConfig(
+                                units=True,
+                            ),
+                            try_extract_without_anchor=False,
+                        )
+                    ],
+                    extraction_mode="first_match",
+                    parsing_timeout=parsing_timeout,
+                )
+                reward = float(verify(gold_parsed, answer_parsed, timeout_seconds=verify_timeout))
+            except TimeoutException:
+                reward = 0.0
         else:
             # If the gold solution cannot be parsed, we assign `None` to skip this example
             reward = None
