@@ -8,7 +8,7 @@ from transformers import AutoModelForCausalLM, AutoModelForSequenceClassificatio
 from trl.rewards import accuracy_reward
 
 from .config import DEFAULT_PREFIX_POOL, SoftPromptPoolModelConfig
-from .grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+from .grpo_pool_trainer import CoinFlipNetwork, SoftPromptPoolGRPOTrainer
 from .main_grpo import build_grpo_config, build_parser, prepare_math_grpo_dataset
 from .peft_factory import build_prompt_tuning_configs_from_pool
 from .pool_utils import initialize_prompt_pool_from_configs, load_prompt_pool_for_training, read_prompt_pool_manifest
@@ -54,8 +54,18 @@ def main(argv=None):
         raise ValueError("Prefix-pool GRPO uses all prefixes; do not pass --prefix-id.")
     if args.beta != 0.0:
         raise ValueError("Prefix-pool GRPO requires --beta 0.0 until per-prefix reference adapters are added.")
-    if args.intrinsic_reward_weight != 0.0 and args.q_phi_model_name_or_path is None:
+    if (
+        args.intrinsic_reward_weight != 0.0
+        and args.intrinsic_reward_method == "q_phi"
+        and args.q_phi_model_name_or_path is None
+    ):
         raise ValueError("--q-phi-model-name-or-path is required when --intrinsic-reward-weight is nonzero.")
+    if (
+        args.intrinsic_reward_weight != 0.0
+        and args.intrinsic_reward_method == "merci"
+        and args.cfn_model_name_or_path is None
+    ):
+        raise ValueError("--cfn-model-name-or-path is required when --intrinsic-reward-method merci is enabled.")
 
     if args.report_to == "wandb":
         os.environ.setdefault("WANDB_PROJECT", args.wandb_project)
@@ -136,6 +146,28 @@ def main(argv=None):
             for parameter in q_phi_model.parameters():
                 parameter.requires_grad_(False)
 
+    cfn_model = None
+    cfn_tokenizer = None
+    cfn_model_name_or_path = args.cfn_model_name_or_path
+    if args.resume_from_checkpoint is not None:
+        checkpoint_cfn_head = Path(args.resume_from_checkpoint) / "cfn_head.pt"
+        if checkpoint_cfn_head.is_file() and cfn_model_name_or_path is None:
+            cfn_model_name_or_path = args.model_name_or_path
+
+    if cfn_model_name_or_path is not None:
+        cfn_tokenizer_name = args.cfn_tokenizer_name_or_path or cfn_model_name_or_path
+        cfn_tokenizer = AutoTokenizer.from_pretrained(cfn_tokenizer_name)
+        if cfn_tokenizer.pad_token is None and cfn_tokenizer.eos_token is not None:
+            cfn_tokenizer.pad_token = cfn_tokenizer.eos_token
+        cfn_base_model = AutoModelForCausalLM.from_pretrained(cfn_model_name_or_path, torch_dtype="auto")
+        hidden_size = cfn_base_model.config.hidden_size
+        cfn_model = CoinFlipNetwork(cfn_base_model, hidden_size=hidden_size, output_dim=args.cfn_output_dim)
+        cfn_model.eval()
+        if args.resume_from_checkpoint is not None:
+            checkpoint_cfn_head = Path(args.resume_from_checkpoint) / "cfn_head.pt"
+            if checkpoint_cfn_head.is_file():
+                cfn_model.trainable_head.load_state_dict(torch.load(checkpoint_cfn_head, map_location="cpu"))
+
     trainer = SoftPromptPoolGRPOTrainer(
         model=pooled_model,
         args=build_grpo_config(args),
@@ -154,7 +186,10 @@ def main(argv=None):
         q_phi_model=q_phi_model,
         q_phi_processing_class=q_phi_tokenizer,
         q_phi_optimizer=q_phi_optimizer,
+        cfn_model=cfn_model,
+        cfn_processing_class=cfn_tokenizer,
         intrinsic_reward_weight=args.intrinsic_reward_weight,
+        intrinsic_reward_method=args.intrinsic_reward_method,
         intrinsic_reward_success_only=args.intrinsic_reward_success_only,
     )
     if eval_dataset is not None and args.resume_from_checkpoint is None:

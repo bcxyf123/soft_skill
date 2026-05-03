@@ -1,6 +1,9 @@
 from recipe.soft_prompt_pool.config import DEFAULT_PREFIX_POOL, SoftPromptPoolModelConfig
 from recipe.soft_prompt_pool.grpo_pool_trainer import (
+    CoinFlipNetwork,
     build_grouped_rollout_adapter_ids,
+    compute_diver_intrinsic_rewards,
+    compute_merci_intrinsic_rewards,
     compute_q_phi_intrinsic_rewards,
     compute_q_phi_loss,
     sample_random_adapter_ids,
@@ -58,9 +61,53 @@ class DummyQPhiModel:
 
 
 class DummyCallableQPhiModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0]))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def to(self, device):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(self.weight.to(device))
+        return self
+
     def __call__(self, **kwargs):
         torch = __import__("torch")
         return type("Output", (), {"logits": torch.tensor([[3.0, 0.0], [0.0, 3.0]])})()
+
+
+class DummyCallableCFNModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0]))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def to(self, device):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(self.weight.to(device))
+        return self
+
+    def __call__(self, **kwargs):
+        torch = __import__("torch")
+        return type("Output", (), {"rewards": torch.tensor([0.25, 1.0, 4.0])})()
+
+
+class DummyBF16HiddenStateModel:
+    def __init__(self):
+        torch = __import__("torch")
+        self.weight = torch.nn.Parameter(torch.tensor([1.0], dtype=torch.bfloat16))
+
+    def parameters(self):
+        return iter([self.weight])
+
+    def __call__(self, **kwargs):
+        torch = __import__("torch")
+        hidden_state = torch.ones((1, 2, 3), dtype=torch.bfloat16)
+        return type("Output", (), {"hidden_states": [hidden_state]})()
 
 
 class DummyQPhiTokenizer:
@@ -165,12 +212,62 @@ def test_compute_q_phi_loss_trains_classifier_against_adapter_ids():
     assert logits.grad is not None
 
 
+def test_compute_diver_intrinsic_rewards_scores_unique_completions_higher():
+    torch = __import__("torch")
+
+    rewards = compute_diver_intrinsic_rewards(
+        ["alpha beta", "alpha beta", "gamma delta"],
+        num_generations=3,
+    )
+
+    assert torch.allclose(rewards[0], rewards[1])
+    assert rewards[2] > rewards[0]
+
+
+def test_compute_diver_intrinsic_rewards_rejects_incomplete_groups():
+    try:
+        compute_diver_intrinsic_rewards(["a", "b", "c"], num_generations=2)
+    except ValueError as error:
+        assert "divisible" in str(error)
+    else:
+        raise AssertionError("Expected incomplete DIVER rollout group to fail.")
+
+
+def test_compute_merci_intrinsic_rewards_averages_completion_token_bonus():
+    torch = __import__("torch")
+    cfn_outputs = torch.tensor(
+        [
+            [
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [2.0, 2.0],
+            ]
+        ]
+    )
+    attention_mask = torch.tensor([[1, 1, 1]])
+
+    rewards = compute_merci_intrinsic_rewards(cfn_outputs, attention_mask, [[11, 12]])
+
+    assert torch.allclose(rewards, torch.tensor([torch.sqrt(torch.tensor(2.5))]))
+
+
+def test_coin_flip_network_casts_hidden_states_to_head_dtype():
+    torch = __import__("torch")
+    model = CoinFlipNetwork(DummyBF16HiddenStateModel(), hidden_size=3, output_dim=2)
+
+    output = model(input_ids=torch.tensor([[1, 2]]), attention_mask=torch.tensor([[1, 1]]))
+
+    assert output.dtype == model.trainable_head.weight.dtype
+    assert output.shape == (1, 2, 2)
+
+
 def test_compute_q_phi_logits_tokenizes_without_reentering_generation_prepare_inputs():
     from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
 
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.q_phi_model = DummyQPhiModel()
     trainer.q_phi_processing_class = DummyQPhiTokenizer()
+    trainer.accelerator = DummyAccelerator(None)
 
     logits = trainer._compute_q_phi_logits([{"adapter_id": 0}], ["prompt"], ["completion"])
 
@@ -211,12 +308,14 @@ def test_calculate_rewards_keeps_task_reward_column_separate_from_q_phi_intrinsi
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = False
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
     trainer.q_phi_optimizer = None
     trainer.model = DummyModel(training=True)
     trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer.accelerator = DummyAccelerator(None)
     trainer._metrics = {"train": collections.defaultdict(list)}
 
     rewards = trainer._calculate_rewards(
@@ -247,12 +346,14 @@ def test_calculate_rewards_masks_q_phi_intrinsic_for_failed_samples(monkeypatch)
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = True
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
     trainer.q_phi_optimizer = None
     trainer.model = DummyModel(training=True)
     trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer.accelerator = DummyAccelerator(None)
     trainer._metrics = {"train": collections.defaultdict(list)}
 
     rewards = trainer._calculate_rewards(
@@ -283,6 +384,7 @@ def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
     collections = __import__("collections")
     trainer = object.__new__(SoftPromptPoolGRPOTrainer)
     trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "q_phi"
     trainer.intrinsic_reward_success_only = False
     trainer.q_phi_model = DummyCallableQPhiModel()
     trainer.q_phi_processing_class = None
@@ -300,7 +402,108 @@ def test_calculate_rewards_keeps_eval_reward_task_only(monkeypatch):
 
     assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
     assert torch.allclose(rewards[:, 1], torch.tensor([0.0, 0.0]))
-    assert trainer._metrics["eval"]["rewards/q_phi_intrinsic_raw/mean"]
+    assert "rewards/q_phi_intrinsic_raw/mean" not in trainer._metrics["eval"]
+
+
+def test_calculate_rewards_adds_diver_intrinsic_without_q_phi_model(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "diver"
+    trainer.intrinsic_reward_success_only = False
+    trainer.model = DummyModel(training=True)
+    trainer.num_generations = 3
+    trainer.num_generations_eval = 3
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer._metrics = {"train": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 0}, {"adapter_id": 0}],
+        ["p0", "p0", "p0"],
+        ["alpha beta", "alpha beta", "gamma delta"],
+        [[1], [2], [3]],
+    )
+
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 1.0, 1.0]))
+    assert torch.allclose(rewards[0, 1], rewards[1, 1])
+    assert rewards[2, 1] > rewards[0, 1]
+    assert trainer._metrics["train"]["rewards/diver_intrinsic_raw/mean"]
+
+
+def test_calculate_rewards_skips_diver_intrinsic_for_single_eval_rollout(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [0.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "diver"
+    trainer.intrinsic_reward_success_only = False
+    trainer.model = DummyModel(training=False)
+    trainer.num_generations = 4
+    trainer.num_generations_eval = 1
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer._metrics = {"eval": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 1}],
+        ["p0", "p1"],
+        ["alpha beta", "gamma delta"],
+        [[1], [2]],
+    )
+
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 0.0]))
+    assert torch.allclose(rewards[:, 1], torch.tensor([0.0, 0.0]))
+    assert "rewards/diver_intrinsic_raw/mean" not in trainer._metrics["eval"]
+
+
+def test_calculate_rewards_adds_merci_intrinsic_without_bonus_normalization(monkeypatch):
+    from recipe.soft_prompt_pool.grpo_pool_trainer import SoftPromptPoolGRPOTrainer
+    from trl.trainer.grpo_trainer import GRPOTrainer
+
+    def fake_calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
+        torch = __import__("torch")
+        return torch.tensor([[1.0, 0.0], [1.0, 0.0], [0.0, 0.0]])
+
+    monkeypatch.setattr(GRPOTrainer, "_calculate_rewards", fake_calculate_rewards)
+    torch = __import__("torch")
+    collections = __import__("collections")
+    trainer = object.__new__(SoftPromptPoolGRPOTrainer)
+    trainer.intrinsic_reward_weight = 0.1
+    trainer.intrinsic_reward_method = "merci"
+    trainer.intrinsic_reward_success_only = False
+    trainer.cfn_model = DummyCallableCFNModel()
+    trainer.cfn_processing_class = None
+    trainer.model = DummyModel(training=True)
+    trainer.reward_weights = torch.tensor([1.0, 0.1])
+    trainer.accelerator = type("Accelerator", (), {"device": torch.device("cpu")})()
+    trainer._metrics = {"train": collections.defaultdict(list)}
+
+    rewards = trainer._calculate_rewards(
+        [{"adapter_id": 0}, {"adapter_id": 0}, {"adapter_id": 0}],
+        ["p0", "p0", "p0"],
+        ["c0", "c1", "c2"],
+        [[1], [2], [3]],
+    )
+
+    assert torch.allclose(rewards[:, 0], torch.tensor([1.0, 1.0, 0.0]))
+    assert torch.allclose(rewards[:, 1], torch.tensor([0.25, 1.0, 4.0]))
+    assert trainer._metrics["train"]["rewards/merci_intrinsic_raw/mean"]
 
 
 def test_generate_single_turn_skips_empty_adapter_buckets_from_random_prior(monkeypatch):
@@ -422,6 +625,92 @@ def test_prefix_pool_main_rejects_nonzero_beta():
         raise AssertionError("Expected prefix-pool GRPO to reject nonzero beta.")
 
 
+def test_prefix_pool_main_allows_diver_intrinsic_without_q_phi_model(monkeypatch):
+    import recipe.soft_prompt_pool.main_grpo_prefix_pool as main_grpo_prefix_pool
+
+    captured = {}
+
+    def fake_load_dataset(*args, **kwargs):
+        from datasets import Dataset
+
+        return Dataset.from_list([{"problem": "Compute 1 + 1.", "solution": "\\boxed{2}"}])
+
+    class DummyTokenizer:
+        pad_token = "<pad>"
+        eos_token = "<eos>"
+        padding_side = "left"
+        truncation_side = "left"
+
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+    class DummyCausalLM:
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+    class DummyTrainer:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def evaluate(self):
+            pass
+
+        def train(self, resume_from_checkpoint=None):
+            raise AssertionError("initial eval only should skip training.")
+
+    monkeypatch.setattr(main_grpo_prefix_pool, "load_dataset", fake_load_dataset)
+    monkeypatch.setattr(main_grpo_prefix_pool.AutoTokenizer, "from_pretrained", DummyTokenizer.from_pretrained)
+    monkeypatch.setattr(main_grpo_prefix_pool.AutoModelForCausalLM, "from_pretrained", DummyCausalLM.from_pretrained)
+    monkeypatch.setattr(main_grpo_prefix_pool, "initialize_prompt_pool_from_configs", lambda model, configs: model)
+    monkeypatch.setattr(main_grpo_prefix_pool, "SoftPromptPoolGRPOTrainer", DummyTrainer)
+
+    main(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-pool-test",
+            "--num-generations",
+            "4",
+            "--gradient-accumulation-steps",
+            "4",
+            "--intrinsic-reward-method",
+            "diver",
+            "--intrinsic-reward-weight",
+            "0.1",
+            "--initial-eval-only",
+        ]
+    )
+
+    assert captured["intrinsic_reward_method"] == "diver"
+    assert captured["intrinsic_reward_weight"] == 0.1
+    assert captured["q_phi_model"] is None
+
+
+def test_prefix_pool_main_rejects_merci_intrinsic_without_cfn_model():
+    try:
+        main(
+            [
+                "--model-name-or-path",
+                "dummy-model",
+                "--output-dir",
+                "/tmp/soft-skill-grpo-pool-test",
+                "--num-generations",
+                "4",
+                "--intrinsic-reward-method",
+                "merci",
+                "--intrinsic-reward-weight",
+                "0.1",
+            ]
+        )
+    except ValueError as error:
+        assert "--cfn-model-name-or-path" in str(error)
+    else:
+        raise AssertionError("Expected MERCI intrinsic reward to require a CFN model path.")
+
+
 def test_grpo_config_allows_non_four_generations_for_random_soft_prompt_prior():
     args = build_parser().parse_args(
         [
@@ -473,8 +762,51 @@ def test_parser_accepts_q_phi_intrinsic_reward_arguments():
     )
 
     assert args.q_phi_model_name_or_path == "dummy-q-phi"
+    assert args.intrinsic_reward_method == "q_phi"
     assert args.intrinsic_reward_weight == 0.1
     assert args.intrinsic_reward_success_only is True
+
+
+def test_parser_accepts_diver_intrinsic_reward_method():
+    args = build_parser().parse_args(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-test",
+            "--intrinsic-reward-method",
+            "diver",
+            "--intrinsic-reward-weight",
+            "0.1",
+        ]
+    )
+
+    assert args.intrinsic_reward_method == "diver"
+    assert args.intrinsic_reward_weight == 0.1
+
+
+def test_parser_accepts_merci_intrinsic_reward_method():
+    args = build_parser().parse_args(
+        [
+            "--model-name-or-path",
+            "dummy-model",
+            "--output-dir",
+            "/tmp/soft-skill-grpo-test",
+            "--intrinsic-reward-method",
+            "merci",
+            "--intrinsic-reward-weight",
+            "0.1",
+            "--cfn-model-name-or-path",
+            "dummy-cfn",
+            "--cfn-output-dim",
+            "64",
+        ]
+    )
+
+    assert args.intrinsic_reward_method == "merci"
+    assert args.intrinsic_reward_weight == 0.1
+    assert args.cfn_model_name_or_path == "dummy-cfn"
+    assert args.cfn_output_dim == 64
 
 
 def test_parser_accepts_success_only_intrinsic_reward_alias():

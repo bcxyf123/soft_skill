@@ -106,6 +106,20 @@ def test_score_example_grades_math_benchmark_style_response_correctly():
     assert result["is_parse_failed"] is False
 
 
+def test_score_example_grades_amc_answer_letter_correctly():
+    eval_metrics = load_eval_metrics_module()
+
+    result = eval_metrics.score_example(
+        "amc",
+        "Reasoning steps...\nAnswer: E",
+        "E",
+    )
+
+    assert result["is_correct"] is True
+    assert result["predicted_answer"] == "E"
+    assert result["is_parse_failed"] is False
+
+
 def test_score_example_grades_gpqa_answer_letter_correctly():
     eval_metrics = load_eval_metrics_module()
 
@@ -175,6 +189,49 @@ def test_metrics_layer_consumes_extracted_answers_without_task_specific_patches(
     assert result["gold_answer"] == "$24$"
 
 
+def test_score_example_delegates_ifeval_to_task_side_scorer(monkeypatch):
+    eval_metrics = load_eval_metrics_module()
+    captured = {}
+
+    def fake_score_ifeval_response(prompt, response, instruction_id_list, kwargs_list):
+        captured["prompt"] = prompt
+        captured["response"] = response
+        captured["instruction_id_list"] = instruction_id_list
+        captured["kwargs_list"] = kwargs_list
+        return {
+            "is_correct": 1,
+            "predicted_answer": response,
+            "gold_answer": "",
+            "is_parse_failed": False,
+            "judge_backend": "ifeval_test_backend",
+            "prompt_level_strict_acc": 1,
+            "inst_level_strict_acc": [True],
+            "prompt_level_loose_acc": 1,
+            "inst_level_loose_acc": [True],
+            "num_instructions": 1,
+        }
+
+    monkeypatch.setattr(eval_metrics, "score_ifeval_response", fake_score_ifeval_response)
+
+    example = {
+        "question": "Write exactly three words about cats.",
+        "metadata": {
+            "instruction_id_list": ["length_constraints:number_words"],
+            "kwargs": [{"relation": "equal to", "num_words": 3}],
+        },
+    }
+    result = eval_metrics.score_example("ifeval", "cats are great", "", example=example)
+
+    assert captured == {
+        "prompt": "Write exactly three words about cats.",
+        "response": "cats are great",
+        "instruction_id_list": ["length_constraints:number_words"],
+        "kwargs_list": [{"relation": "equal to", "num_words": 3}],
+    }
+    assert result["judge_backend"] == "ifeval_test_backend"
+    assert result["prompt_level_strict_acc"] == 1
+
+
 def test_aggregate_results_base_mode():
     eval_metrics = load_eval_metrics_module()
 
@@ -219,6 +276,59 @@ def test_aggregate_results_base_mode():
     assert math.isclose(summary["avg_std"], 0.5)
     assert summary["parse_fail_rate"] == 1 / 6
     assert summary["avg_output_tokens"] == 6.0
+
+
+def test_aggregate_results_base_mode_for_ifeval_rollouts():
+    eval_metrics = load_eval_metrics_module()
+
+    example_results = [
+        {
+            "is_correct": True,
+            "pass_is_correct": True,
+            "rollout_results": [
+                {
+                    "is_correct": 1,
+                    "is_parse_failed": False,
+                    "output_tokens": 5,
+                    "prompt_level_strict_acc": 1,
+                    "inst_level_strict_acc": [True, False],
+                    "prompt_level_loose_acc": 1,
+                    "inst_level_loose_acc": [True, True],
+                },
+                {
+                    "is_correct": 0,
+                    "is_parse_failed": False,
+                    "output_tokens": 7,
+                    "prompt_level_strict_acc": 0,
+                    "inst_level_strict_acc": [False, False],
+                    "prompt_level_loose_acc": 1,
+                    "inst_level_loose_acc": [True, True],
+                },
+            ],
+        },
+        {
+            "is_correct": False,
+            "pass_is_correct": False,
+            "rollout_results": [
+                {
+                    "is_correct": 0,
+                    "is_parse_failed": False,
+                    "output_tokens": 6,
+                    "prompt_level_strict_acc": 0,
+                    "inst_level_strict_acc": [False, True],
+                    "prompt_level_loose_acc": 0,
+                    "inst_level_loose_acc": [False, True],
+                }
+            ],
+        },
+    ]
+
+    summary = eval_metrics.aggregate_results(example_results, mode="base")
+
+    assert summary["prompt_level_strict_acc"] == 1 / 3
+    assert summary["inst_level_strict_acc"] == 2 / 6
+    assert summary["prompt_level_loose_acc"] == 2 / 3
+    assert summary["inst_level_loose_acc"] == 5 / 6
 
 
 def test_aggregate_results_single_prompt_mode_tracks_prompt_accuracy():

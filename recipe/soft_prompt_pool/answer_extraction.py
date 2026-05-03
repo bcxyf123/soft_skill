@@ -5,6 +5,7 @@ import re
 
 GSM8K_STRICT_ANSWER_PATTERN = r"The answer is (\-?[0-9\.\,]+)\."
 GSM8K_FLEXIBLE_ANSWER_PATTERN = r"(-?[$0-9.,]{2,})|(-?[0-9]+)"
+GSM8K_NUMBER_PATTERN = r"-?\$?\s*\d[\d,]*(?:\.\d+)?"
 MATH_FINAL_ANSWER_PATTERN = re.compile(
     r"Final Answer: The final answer is(.*?). I hope it is correct\.",
     re.IGNORECASE | re.DOTALL,
@@ -128,16 +129,6 @@ def _extract_boxed_content(text):
     return boxed.strip()
 
 
-def _extract_gsm8k_numeric_answer(text):
-    boxed = _extract_boxed_content(text)
-    candidate = boxed if boxed is not None else text
-
-    matches = re.findall(r"-?\$?\d[\d,]*(?:\.\d+)?", candidate)
-    if not matches:
-        return None
-    return matches[-1].replace("$", "").replace(",", "")
-
-
 def _extract_gsm8k_with_lm_eval(text):
     regex_filter_cls = _load_lm_eval_object("lm_eval.filters.extraction", "RegexFilter")
     if regex_filter_cls is not None:
@@ -146,18 +137,22 @@ def _extract_gsm8k_with_lm_eval(text):
         if strict_match != "[invalid]":
             return strict_match
 
-        hash_filter = regex_filter_cls(regex_pattern=r"#{3,4}\s*(\-?\$?[0-9\.\,]+)", fallback="[invalid]")
+        hash_filter = regex_filter_cls(regex_pattern=r"####\s*(\-?[0-9\.\,]+)", fallback="[invalid]")
         hash_match = hash_filter.apply([[text]], [{}])[0][0]
         if hash_match != "[invalid]":
-            return hash_match.replace("$", "").replace(",", "")
+            return hash_match
 
-    numeric_answer = _extract_gsm8k_numeric_answer(text)
-    if numeric_answer is not None:
-        return numeric_answer
+    boxed = _extract_boxed_content(text)
+    if boxed is not None and re.search(r"\d", boxed):
+        return boxed
 
     # Let local task fallback handle fraction-style answers such as `3/5`.
     if re.search(r"Final answer:\s*[-+]?\d+\s*/\s*\d+", text, re.IGNORECASE):
         return None
+
+    lighteval_target = _extract_first_lighteval_target(text, include_latex=False)
+    if lighteval_target is not None and re.fullmatch(GSM8K_NUMBER_PATTERN, lighteval_target.strip()):
+        return lighteval_target
 
     if regex_filter_cls is not None:
         flexible_filter = regex_filter_cls(
@@ -167,12 +162,7 @@ def _extract_gsm8k_with_lm_eval(text):
         )
         flexible_match = flexible_filter.apply([[text]], [{}])[0][0]
         if flexible_match != "[invalid]":
-            return flexible_match.replace("$", "").replace(",", "")
-
-    lighteval_target = _extract_first_lighteval_target(text)
-    if lighteval_target is not None:
-        numeric_answer = _extract_gsm8k_numeric_answer(lighteval_target)
-        return numeric_answer if numeric_answer is not None else lighteval_target
+            return flexible_match
 
     return None
 
@@ -248,7 +238,16 @@ def _normalize_gsm8k_answer(text):
     candidate = extract_final_answer("gsm8k", text) if _looks_like_reasoning_trace(text) else text
     if candidate is None:
         return ""
-    return candidate.strip().rstrip(".").strip("$")
+    boxed = _extract_boxed_content(candidate)
+    if boxed is not None:
+        candidate = boxed
+    candidate = candidate.strip().rstrip(".")
+    if re.fullmatch(r"[-+]?\d+\s*/\s*\d+", candidate):
+        return re.sub(r"\s+", "", candidate)
+    matches = re.findall(GSM8K_NUMBER_PATTERN, candidate)
+    if matches:
+        candidate = matches[-1]
+    return candidate.replace("$", "").replace(",", "").strip()
 
 
 def _normalize_math_answer(text):
@@ -299,12 +298,8 @@ def _extract_with_benchmark_logic(task_name, text):
 
 
 def _extract_gsm8k_fallback(text):
-    numeric_answer = _extract_gsm8k_numeric_answer(text)
-    if numeric_answer is not None:
-        return numeric_answer
-
     for pattern in (
-        r"#{3,4}\s*(.+)$",
+        r"####\s*(.+)$",
         r"Final answer:\s*(.+)$",
         r"The answer is\s*(.+?)(?:[.\n]|$)",
     ):

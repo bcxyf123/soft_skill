@@ -1,0 +1,93 @@
+import importlib.util
+from pathlib import Path
+
+
+def load_eval_math500_passk_module():
+    module_path = Path(__file__).resolve().parents[2] / "recipe" / "soft_prompt_pool" / "eval_math500_passk.py"
+    spec = importlib.util.spec_from_file_location("tests_recipe.soft_prompt_pool.eval_math500_passk", module_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_resolve_checkpoint_treats_plain_path_as_base_checkpoint(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    model_dir = tmp_path / "base-model"
+    model_dir.mkdir()
+
+    resolved = eval_math500_passk._resolve_checkpoint(model_dir)
+
+    assert resolved["checkpoint_kind"] == "base"
+    assert resolved["base_model_path"] == str(model_dir)
+    assert resolved["prompt_pool_checkpoint_path"] is None
+    assert resolved["prompt_ids"] is None
+
+
+def test_resolve_checkpoint_requires_explicit_base_model_for_prompt_pool(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    checkpoint_dir = tmp_path / "prompt-pool"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "manifest.json").write_text(
+        '{\n'
+        '  "adapter_names": ["pool_001", "pool_002"],\n'
+        '  "base_model_name_or_path": "/models/base"\n'
+        '}\n'
+    )
+
+    try:
+        eval_math500_passk._resolve_checkpoint(checkpoint_dir)
+    except ValueError as error:
+        assert "--base_model_path" in str(error)
+    else:
+        raise AssertionError("Expected missing base model path to raise ValueError")
+
+
+def test_resolve_checkpoint_reads_prompt_pool_manifest_prompt_ids(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    checkpoint_dir = tmp_path / "prompt-pool"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "manifest.json").write_text(
+        '{\n'
+        '  "adapter_names": ["pool_001", "pool_002"],\n'
+        '  "base_model_name_or_path": "/models/base"\n'
+        '}\n'
+    )
+
+    resolved = eval_math500_passk._resolve_checkpoint(checkpoint_dir, base_model_path="/models/explicit")
+
+    assert resolved["checkpoint_kind"] == "prompt_pool"
+    assert resolved["base_model_path"] == "/models/explicit"
+    assert resolved["prompt_pool_checkpoint_path"] == str(checkpoint_dir)
+    assert resolved["prompt_ids"] == ["pool_001", "pool_002"]
+
+
+def test_run_eval_rejects_non_divisible_soft_prompt_rollout_count(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    args = eval_math500_passk.build_parser().parse_args(
+        [
+            "--ckpt",
+            str(tmp_path / "unused"),
+            "--output_dir",
+            str(tmp_path / "out"),
+            "--total_rollouts",
+            "5",
+        ]
+    )
+    resolved = {
+        "checkpoint_kind": "prompt_pool",
+        "base_model_path": "/models/base",
+        "prompt_pool_checkpoint_path": str(tmp_path / "pool"),
+        "prompt_ids": ["pool_001", "pool_002"],
+    }
+
+    try:
+        eval_math500_passk._run_eval(args, task_examples=[], resolved_checkpoint=resolved)
+    except ValueError as error:
+        assert "divisible" in str(error)
+    else:
+        raise AssertionError("Expected non-divisible rollout count to raise ValueError")

@@ -219,6 +219,21 @@ def test_runner_rejects_unknown_backend():
         raise AssertionError("Expected unsupported backend to raise ValueError")
 
 
+def test_build_user_prompt_leaves_ifeval_prompt_unchanged():
+    eval_runner = load_eval_runner_module()
+    runner = eval_runner.SoftPromptPoolEvalRunner(base_model_path="base")
+
+    prompt = runner._build_user_prompt(
+        {
+            "example_id": "ifeval-test-0",
+            "task_name": "ifeval",
+            "question": "Write exactly three words about cats.",
+        }
+    )
+
+    assert prompt == "Write exactly three words about cats."
+
+
 def test_runner_loads_real_tokenizer_and_model_and_generates_in_base_mode(tmp_path):
     eval_runner = load_eval_runner_module()
     model_dir = build_tiny_model_dir(tmp_path)
@@ -499,6 +514,19 @@ def test_gpqa_prompt_is_used_without_math_suffix():
     example = {
         "example_id": "gpqa-test-0",
         "question": "Answer the following multiple choice question.\n\nQuestion?\n\nA) one\nB) two\nC) three\nD) four",
+        "gold_answer": "C",
+        "metadata": {},
+    }
+
+    assert runner._build_user_prompt(example) == example["question"]
+
+
+def test_amc_prompt_is_used_without_math_suffix():
+    eval_runner = load_eval_runner_module()
+    runner = eval_runner.SoftPromptPoolEvalRunner(base_model_path="base")
+    example = {
+        "example_id": "amc-test-0",
+        "question": "Answer the following multiple choice question.\n\nQuestion?\n\n(A) one\n(B) two\n(C) three\n(D) four\n(E) five",
         "gold_answer": "C",
         "metadata": {},
     }
