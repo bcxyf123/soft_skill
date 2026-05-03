@@ -64,6 +64,7 @@ class SoftPromptPoolEvalRunner:
         num_rollouts_per_example=8,
         seed=0,
         show_progress=False,
+        prompt_embedding_device="cpu",
     ):
         if stage not in self.SUPPORTED_STAGES:
             raise ValueError(f"Unsupported checkpoint stage: {stage}")
@@ -83,6 +84,7 @@ class SoftPromptPoolEvalRunner:
         self.num_rollouts_per_example = num_rollouts_per_example
         self.seed = seed
         self.show_progress = show_progress
+        self.prompt_embedding_device = prompt_embedding_device
 
         self.prompt_ids = []
         self.model = None
@@ -91,13 +93,20 @@ class SoftPromptPoolEvalRunner:
         self.vllm_model = None
         self.vllm_sampling_params_cls = None
         self.hf_device = None
-        self.embedding_device = torch.device("cpu")
+        if prompt_embedding_device == "auto":
+            prompt_embedding_device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.embedding_device = torch.device(prompt_embedding_device)
         self._random = random.Random(self.seed)
 
     def _progress(self, iterable, *, total=None, desc=None):
         if not self.show_progress:
             return iterable
         return tqdm(iterable, total=total, desc=desc)
+
+    def _progress_bar(self, *, total=None, desc=None):
+        if not self.show_progress:
+            return nullcontext()
+        return tqdm(total=total, desc=desc)
 
     def _uses_real_prompt_runner(self):
         return getattr(self._run_prompt_on_examples, "__func__", None) is SoftPromptPoolEvalRunner._run_prompt_on_examples
@@ -452,20 +461,22 @@ class SoftPromptPoolEvalRunner:
     def _evaluate_examples(self, task_examples, adapter_name=None, mode="base", prompt_id=None):
         example_results = []
         batch_starts = range(0, len(task_examples), self.batch_size)
-        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
-        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
-            batch_examples = task_examples[start : start + self.batch_size]
-            batch_outputs = self._generate_batch(batch_examples, adapter_name=adapter_name)
-            for example, (prompt_text, prediction_text, output_tokens) in zip(batch_examples, batch_outputs):
-                example_results.append(
-                    self._score_generated_example(
-                        example,
-                        prompt_text=prompt_text,
-                        prediction_text=prediction_text,
-                        output_tokens=output_tokens,
-                        prompt_id=prompt_id,
+        with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
+            for start in batch_starts:
+                batch_examples = task_examples[start : start + self.batch_size]
+                batch_outputs = self._generate_batch(batch_examples, adapter_name=adapter_name)
+                for example, (prompt_text, prediction_text, output_tokens) in zip(batch_examples, batch_outputs):
+                    example_results.append(
+                        self._score_generated_example(
+                            example,
+                            prompt_text=prompt_text,
+                            prediction_text=prediction_text,
+                            output_tokens=output_tokens,
+                            prompt_id=prompt_id,
+                        )
                     )
-                )
+                if progress_bar is not None:
+                    progress_bar.update(len(batch_examples))
 
         result = {
             "mode": mode,
@@ -512,24 +523,26 @@ class SoftPromptPoolEvalRunner:
     def run_base_vllm_rollout_eval(self, task_examples):
         example_rollouts = [[] for _ in task_examples]
         batch_starts = range(0, len(task_examples), self.batch_size)
-        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
-        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
-            batch_examples = task_examples[start : start + self.batch_size]
-            batch_outputs = self._generate_batch_vllm_rollouts(
-                batch_examples,
-                num_rollouts=self.num_rollouts_per_example,
-            )
-            for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
-                example_index = start + batch_index
-                for rollout_index, (prompt_text, prediction_text, output_tokens) in enumerate(rollout_outputs):
-                    result = self._score_generated_example(
-                        example,
-                        prompt_text=prompt_text,
-                        prediction_text=prediction_text,
-                        output_tokens=output_tokens,
-                    )
-                    result["rollout_index"] = rollout_index
-                    example_rollouts[example_index].append(result)
+        with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
+            for start in batch_starts:
+                batch_examples = task_examples[start : start + self.batch_size]
+                batch_outputs = self._generate_batch_vllm_rollouts(
+                    batch_examples,
+                    num_rollouts=self.num_rollouts_per_example,
+                )
+                for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
+                    example_index = start + batch_index
+                    for rollout_index, (prompt_text, prediction_text, output_tokens) in enumerate(rollout_outputs):
+                        result = self._score_generated_example(
+                            example,
+                            prompt_text=prompt_text,
+                            prediction_text=prediction_text,
+                            output_tokens=output_tokens,
+                        )
+                        result["rollout_index"] = rollout_index
+                        example_rollouts[example_index].append(result)
+                if progress_bar is not None:
+                    progress_bar.update(len(batch_examples))
 
         return {
             "mode": "base",
@@ -565,29 +578,31 @@ class SoftPromptPoolEvalRunner:
 
         example_rollouts = [[] for _ in task_examples]
         batch_starts = range(0, len(task_examples), self.batch_size)
-        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
-        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
-            batch_examples = task_examples[start : start + self.batch_size]
-            batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
-                batch_examples,
-                prompt_ids=prompt_ids,
-                rollouts_per_prompt=rollouts_per_prompt,
-            )
-            for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
-                example_index = start + batch_index
-                prompt_rollout_counts = {}
-                for prompt_text, prediction_text, output_tokens, prompt_id in rollout_outputs:
-                    rollout_index = prompt_rollout_counts.get(prompt_id, 0)
-                    prompt_rollout_counts[prompt_id] = rollout_index + 1
-                    result = self._score_generated_example(
-                        example,
-                        prompt_text=prompt_text,
-                        prediction_text=prediction_text,
-                        output_tokens=output_tokens,
-                        prompt_id=prompt_id,
-                    )
-                    result["rollout_index"] = rollout_index
-                    example_rollouts[example_index].append(result)
+        with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
+            for start in batch_starts:
+                batch_examples = task_examples[start : start + self.batch_size]
+                batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
+                    batch_examples,
+                    prompt_ids=prompt_ids,
+                    rollouts_per_prompt=rollouts_per_prompt,
+                )
+                for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
+                    example_index = start + batch_index
+                    prompt_rollout_counts = {}
+                    for prompt_text, prediction_text, output_tokens, prompt_id in rollout_outputs:
+                        rollout_index = prompt_rollout_counts.get(prompt_id, 0)
+                        prompt_rollout_counts[prompt_id] = rollout_index + 1
+                        result = self._score_generated_example(
+                            example,
+                            prompt_text=prompt_text,
+                            prediction_text=prediction_text,
+                            output_tokens=output_tokens,
+                            prompt_id=prompt_id,
+                        )
+                        result["rollout_index"] = rollout_index
+                        example_rollouts[example_index].append(result)
+                if progress_bar is not None:
+                    progress_bar.update(len(batch_examples))
 
         return {
             "mode": "prompt_pool_rollout",

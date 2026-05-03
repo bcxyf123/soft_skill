@@ -27,12 +27,13 @@ def build_parser():
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--backend", default="vllm", choices=["hf", "vllm"])
     parser.add_argument("--max_new_tokens", type=int, default=2048)
-    parser.add_argument("--batch_size", type=int, default=8)
+    parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--top_p", type=float, default=0.8)
     parser.add_argument("--top_k", type=int, default=20)
     parser.add_argument("--repetition_penalty", type=float, default=1.1)
     parser.add_argument("--total_rollouts", type=int, default=128)
+    parser.add_argument("--prompt_embedding_device", default="auto", choices=["cpu", "cuda", "auto"])
     return parser
 
 
@@ -108,6 +109,7 @@ def _build_summary(args, resolved_checkpoint, result):
                 "top_k": args.top_k,
                 "repetition_penalty": args.repetition_penalty,
                 "total_rollouts": args.total_rollouts,
+                "prompt_embedding_device": args.prompt_embedding_device,
             },
             "num_rollouts_per_example": args.total_rollouts,
         }
@@ -140,6 +142,7 @@ def _run_eval(args, task_examples, resolved_checkpoint):
             repetition_penalty=args.repetition_penalty,
             num_rollouts_per_example=args.total_rollouts,
             show_progress=True,
+            prompt_embedding_device=args.prompt_embedding_device,
         )
         return runner.run_prompt_pool_rollout_eval(
             task_examples,
@@ -160,6 +163,7 @@ def _run_eval(args, task_examples, resolved_checkpoint):
         repetition_penalty=args.repetition_penalty,
         num_rollouts_per_example=args.total_rollouts,
         show_progress=True,
+        prompt_embedding_device=args.prompt_embedding_device,
     )
     return runner.run_base_eval(task_examples)
 

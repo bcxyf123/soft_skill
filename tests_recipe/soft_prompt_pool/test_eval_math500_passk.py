@@ -131,4 +131,55 @@ def test_run_eval_enables_generation_progress_bar_for_base_eval(tmp_path, monkey
     result = eval_math500_passk._run_eval(args, task_examples=[{"example_id": "x"}], resolved_checkpoint=resolved)
 
     assert captured["kwargs"]["show_progress"] is True
+    assert captured["kwargs"]["prompt_embedding_device"] == "auto"
     assert result["mode"] == "base"
+
+
+def test_run_eval_passes_prompt_embedding_device_for_soft_prompt_eval(tmp_path, monkeypatch):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    captured = {}
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            captured["kwargs"] = kwargs
+
+        def run_prompt_pool_rollout_eval(self, task_examples, prompt_ids, rollouts_per_prompt):
+            captured["prompt_ids"] = prompt_ids
+            captured["rollouts_per_prompt"] = rollouts_per_prompt
+            return {"mode": "prompt_pool_rollout", "example_results": []}
+
+    monkeypatch.setattr(
+        eval_math500_passk,
+        "_load_local_module",
+        lambda filename, module_name: types.SimpleNamespace(SoftPromptPoolEvalRunner=FakeRunner),
+    )
+
+    args = eval_math500_passk.build_parser().parse_args(
+        [
+            "--ckpt",
+            str(tmp_path / "prompt-pool"),
+            "--base_model_path",
+            "/models/base",
+            "--output_dir",
+            str(tmp_path / "out"),
+            "--total_rollouts",
+            "4",
+            "--prompt_embedding_device",
+            "cuda",
+        ]
+    )
+    resolved = {
+        "checkpoint_kind": "prompt_pool",
+        "base_model_path": "/models/base",
+        "prompt_pool_checkpoint_path": str(tmp_path / "pool"),
+        "prompt_ids": ["pool_001", "pool_002"],
+    }
+
+    result = eval_math500_passk._run_eval(args, task_examples=[{"example_id": "x"}], resolved_checkpoint=resolved)
+
+    assert captured["kwargs"]["prompt_embedding_device"] == "cuda"
+    assert captured["kwargs"]["show_progress"] is True
+    assert captured["prompt_ids"] == ["pool_001", "pool_002"]
+    assert captured["rollouts_per_prompt"] == 2
+    assert result["mode"] == "prompt_pool_rollout"
