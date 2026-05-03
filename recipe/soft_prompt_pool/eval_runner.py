@@ -10,6 +10,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import torch
+from tqdm.auto import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from trl.trainer.utils import use_adapter
 
@@ -62,6 +63,7 @@ class SoftPromptPoolEvalRunner:
         repetition_penalty=1.0,
         num_rollouts_per_example=8,
         seed=0,
+        show_progress=False,
     ):
         if stage not in self.SUPPORTED_STAGES:
             raise ValueError(f"Unsupported checkpoint stage: {stage}")
@@ -80,6 +82,7 @@ class SoftPromptPoolEvalRunner:
         self.repetition_penalty = repetition_penalty
         self.num_rollouts_per_example = num_rollouts_per_example
         self.seed = seed
+        self.show_progress = show_progress
 
         self.prompt_ids = []
         self.model = None
@@ -90,6 +93,11 @@ class SoftPromptPoolEvalRunner:
         self.hf_device = None
         self.embedding_device = torch.device("cpu")
         self._random = random.Random(self.seed)
+
+    def _progress(self, iterable, *, total=None, desc=None):
+        if not self.show_progress:
+            return iterable
+        return tqdm(iterable, total=total, desc=desc)
 
     def _uses_real_prompt_runner(self):
         return getattr(self._run_prompt_on_examples, "__func__", None) is SoftPromptPoolEvalRunner._run_prompt_on_examples
@@ -443,7 +451,9 @@ class SoftPromptPoolEvalRunner:
 
     def _evaluate_examples(self, task_examples, adapter_name=None, mode="base", prompt_id=None):
         example_results = []
-        for start in range(0, len(task_examples), self.batch_size):
+        batch_starts = range(0, len(task_examples), self.batch_size)
+        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
+        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
             batch_examples = task_examples[start : start + self.batch_size]
             batch_outputs = self._generate_batch(batch_examples, adapter_name=adapter_name)
             for example, (prompt_text, prediction_text, output_tokens) in zip(batch_examples, batch_outputs):
@@ -485,7 +495,7 @@ class SoftPromptPoolEvalRunner:
             return self.run_base_vllm_rollout_eval(task_examples)
 
         example_rollouts = [[] for _ in task_examples]
-        for _ in range(self.num_rollouts_per_example):
+        for _ in self._progress(range(self.num_rollouts_per_example), total=self.num_rollouts_per_example, desc="Rollouts"):
             rollout_result = self._evaluate_examples(task_examples, mode="base")
             for index, example_result in enumerate(rollout_result["example_results"]):
                 example_rollouts[index].append(example_result)
@@ -501,7 +511,9 @@ class SoftPromptPoolEvalRunner:
 
     def run_base_vllm_rollout_eval(self, task_examples):
         example_rollouts = [[] for _ in task_examples]
-        for start in range(0, len(task_examples), self.batch_size):
+        batch_starts = range(0, len(task_examples), self.batch_size)
+        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
+        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
             batch_examples = task_examples[start : start + self.batch_size]
             batch_outputs = self._generate_batch_vllm_rollouts(
                 batch_examples,
@@ -552,7 +564,9 @@ class SoftPromptPoolEvalRunner:
             raise ValueError(f"Unknown prompt ids: {unknown_prompt_ids}")
 
         example_rollouts = [[] for _ in task_examples]
-        for start in range(0, len(task_examples), self.batch_size):
+        batch_starts = range(0, len(task_examples), self.batch_size)
+        total_batches = (len(task_examples) + self.batch_size - 1) // self.batch_size
+        for start in self._progress(batch_starts, total=total_batches, desc="Generating"):
             batch_examples = task_examples[start : start + self.batch_size]
             batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
                 batch_examples,

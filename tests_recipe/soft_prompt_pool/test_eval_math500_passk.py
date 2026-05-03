@@ -1,4 +1,5 @@
 import importlib.util
+import types
 from pathlib import Path
 
 
@@ -91,3 +92,43 @@ def test_run_eval_rejects_non_divisible_soft_prompt_rollout_count(tmp_path):
         assert "divisible" in str(error)
     else:
         raise AssertionError("Expected non-divisible rollout count to raise ValueError")
+
+
+def test_run_eval_enables_generation_progress_bar_for_base_eval(tmp_path, monkeypatch):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    captured = {}
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            captured["kwargs"] = kwargs
+
+        def run_base_eval(self, task_examples):
+            captured["task_examples"] = task_examples
+            return {"mode": "base", "example_results": []}
+
+    monkeypatch.setattr(
+        eval_math500_passk,
+        "_load_local_module",
+        lambda filename, module_name: types.SimpleNamespace(SoftPromptPoolEvalRunner=FakeRunner),
+    )
+
+    args = eval_math500_passk.build_parser().parse_args(
+        [
+            "--ckpt",
+            str(tmp_path / "base-model"),
+            "--output_dir",
+            str(tmp_path / "out"),
+        ]
+    )
+    resolved = {
+        "checkpoint_kind": "base",
+        "base_model_path": str(tmp_path / "base-model"),
+        "prompt_pool_checkpoint_path": None,
+        "prompt_ids": None,
+    }
+
+    result = eval_math500_passk._run_eval(args, task_examples=[{"example_id": "x"}], resolved_checkpoint=resolved)
+
+    assert captured["kwargs"]["show_progress"] is True
+    assert result["mode"] == "base"

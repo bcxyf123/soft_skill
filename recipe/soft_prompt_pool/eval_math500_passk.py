@@ -139,6 +139,7 @@ def _run_eval(args, task_examples, resolved_checkpoint):
             top_k=args.top_k,
             repetition_penalty=args.repetition_penalty,
             num_rollouts_per_example=args.total_rollouts,
+            show_progress=True,
         )
         return runner.run_prompt_pool_rollout_eval(
             task_examples,
@@ -158,6 +159,7 @@ def _run_eval(args, task_examples, resolved_checkpoint):
         top_k=args.top_k,
         repetition_penalty=args.repetition_penalty,
         num_rollouts_per_example=args.total_rollouts,
+        show_progress=True,
     )
     return runner.run_base_eval(task_examples)
 
