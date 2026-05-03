@@ -167,6 +167,37 @@ def test_gsm8k_benchmark_aligned_extraction_handles_boxed_output():
     assert answer_extraction.extract_final_answer("gsm8k", text) == "42"
 
 
+def test_gsm8k_extraction_prefers_boxed_number_over_display_math_wrapper():
+    answer_extraction = load_answer_extraction_module()
+
+    text = "Final answer:\n\\[\n\\boxed{18}\n\\]"
+
+    assert answer_extraction.extract_final_answer("gsm8k", text) == "18"
+
+
+def test_gsm8k_normalization_extracts_number_from_boxed_prose_answer():
+    answer_extraction = load_answer_extraction_module()
+
+    text = "Thus, Janet makes $\\boxed{\\$18}$ every day at the market."
+
+    assert answer_extraction.normalize_answer("gsm8k", text) == "18"
+
+
+def test_gsm8k_normalization_extracts_number_from_currency_prose_answer():
+    answer_extraction = load_answer_extraction_module()
+
+    text = "Josh made a profit of **$70,000**."
+
+    assert answer_extraction.normalize_answer("gsm8k", text) == "70000"
+
+
+def test_gsm8k_normalization_preserves_fraction_answer():
+    answer_extraction = load_answer_extraction_module()
+
+    assert answer_extraction.normalize_answer("gsm8k", "Final answer: 3/5") == "3/5"
+    assert answer_extraction.normalize_answer("gsm8k", "3/5") == "3/5"
+
+
 def test_math_benchmark_aligned_extraction_handles_final_answer_style_output():
     answer_extraction = load_answer_extraction_module()
 
