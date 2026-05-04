@@ -2,7 +2,9 @@ import importlib.util
 import json
 import os
 import random
+import shutil
 import sys
+import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -98,6 +100,7 @@ class SoftPromptPoolEvalRunner:
         self.pool_manifest = None
         self.vllm_model = None
         self.vllm_sampling_params_cls = None
+        self.vllm_tokenizer_path = None
         self.hf_device = None
         if prompt_embedding_device == "auto":
             prompt_embedding_device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -123,7 +126,7 @@ class SoftPromptPoolEvalRunner:
         return getattr(self._select_prompt_id, "__func__", None) is SoftPromptPoolEvalRunner._select_prompt_id
 
     def _load_tokenizer(self):
-        tokenizer = AutoTokenizer.from_pretrained(self.base_model_path)
+        tokenizer = AutoTokenizer.from_pretrained(self.base_model_path, extra_special_tokens={})
         if tokenizer.pad_token is None and tokenizer.eos_token is not None:
             tokenizer.pad_token = tokenizer.eos_token
         tokenizer.padding_side = "left"
@@ -164,6 +167,9 @@ class SoftPromptPoolEvalRunner:
         from vllm import LLM, SamplingParams
 
         llm_kwargs = {}
+        tokenizer_path = self._prepare_vllm_tokenizer_path()
+        if tokenizer_path is not None:
+            llm_kwargs["tokenizer"] = tokenizer_path
         if "VLLM_GPU_MEMORY_UTILIZATION" in os.environ:
             llm_kwargs["gpu_memory_utilization"] = float(os.environ["VLLM_GPU_MEMORY_UTILIZATION"])
         if "VLLM_MAX_MODEL_LEN" in os.environ:
@@ -181,6 +187,31 @@ class SoftPromptPoolEvalRunner:
             LLM(model=self.base_model_path, enable_prompt_embeds=True, **llm_kwargs),
             SamplingParams,
         )
+
+    def _prepare_vllm_tokenizer_path(self):
+        tokenizer_config_path = Path(self.base_model_path) / "tokenizer_config.json"
+        if not tokenizer_config_path.exists():
+            return None
+
+        with open(tokenizer_config_path, encoding="utf-8") as f:
+            tokenizer_config = json.load(f)
+        if not isinstance(tokenizer_config.get("extra_special_tokens"), list):
+            return None
+        if self.vllm_tokenizer_path is not None:
+            return self.vllm_tokenizer_path
+
+        tokenizer_dir = Path(tempfile.mkdtemp(prefix="soft_skill_vllm_tokenizer_"))
+        for pattern in ("tokenizer*", "special_tokens_map.json", "vocab.json", "merges.txt", "chat_template*"):
+            for src_path in Path(self.base_model_path).glob(pattern):
+                if src_path.is_file():
+                    shutil.copy2(src_path, tokenizer_dir / src_path.name)
+
+        tokenizer_config["extra_special_tokens"] = {}
+        with open(tokenizer_dir / "tokenizer_config.json", "w", encoding="utf-8") as f:
+            json.dump(tokenizer_config, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        self.vllm_tokenizer_path = str(tokenizer_dir)
+        return self.vllm_tokenizer_path
 
     def _ensure_vllm_runtime_loaded(self):
         if self.vllm_model is not None and self.vllm_sampling_params_cls is not None:
@@ -450,7 +481,7 @@ class SoftPromptPoolEvalRunner:
             batch_outputs.append(rollout_outputs)
         return batch_outputs
 
-    def _generate_batch_vllm_rollouts_for_prompts(self, examples, prompt_ids, rollouts_per_prompt):
+    def _generate_batch_vllm_rollouts_for_prompts(self, examples, prompt_ids, rollouts_per_prompt, progress_bar=None):
         self._ensure_runtime_loaded()
         self._ensure_prompt_embed_runtime_loaded()
         self._ensure_vllm_runtime_loaded()
@@ -469,6 +500,8 @@ class SoftPromptPoolEvalRunner:
                 self.vllm_model.generate(prompt_embeds, sampling_params=sampling_params, use_tqdm=False)
             )
             generated_rollouts += current_chunk_size
+            if progress_bar is not None:
+                progress_bar.update(len(examples) * len(prompt_ids) * current_chunk_size)
 
         batch_outputs = [[] for _ in examples]
         for prompt_text_index, (prompt_text, example_index, prompt_id) in enumerate(zip(
@@ -596,12 +629,6 @@ class SoftPromptPoolEvalRunner:
         generated_rollouts = [[] for _ in task_examples]
         batch_starts = range(0, len(task_examples), self.batch_size)
         with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
-            if progress_bar is not None:
-                progress_bar.set_postfix_str("initializing vLLM")
-            self._ensure_runtime_loaded()
-            self._ensure_vllm_runtime_loaded()
-            if progress_bar is not None:
-                progress_bar.set_postfix_str("generating")
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
                 batch_outputs = self._generate_batch_vllm_rollouts(
@@ -616,8 +643,6 @@ class SoftPromptPoolEvalRunner:
                         )
                 if progress_bar is not None:
                     progress_bar.update(len(batch_examples))
-            if progress_bar is not None:
-                progress_bar.set_postfix_str("")
 
         example_rollouts = [[] for _ in task_examples]
         with self._progress_bar(total=len(task_examples), desc="Scoring") as progress_bar:
@@ -668,13 +693,15 @@ class SoftPromptPoolEvalRunner:
 
         generated_rollouts = [[] for _ in task_examples]
         batch_starts = range(0, len(task_examples), self.batch_size)
-        with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
+        total_generation_units = len(task_examples) * len(prompt_ids) * rollouts_per_prompt
+        with self._progress_bar(total=total_generation_units, desc="Generating") as progress_bar:
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
                 batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
                     batch_examples,
                     prompt_ids=prompt_ids,
                     rollouts_per_prompt=rollouts_per_prompt,
+                    progress_bar=progress_bar,
                 )
                 for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
                     example_index = start + batch_index
@@ -685,8 +712,6 @@ class SoftPromptPoolEvalRunner:
                         generated_rollouts[example_index].append(
                             (rollout_index, prompt_text, prediction_text, output_tokens, prompt_id)
                         )
-                if progress_bar is not None:
-                    progress_bar.update(len(batch_examples))
 
         example_rollouts = [[] for _ in task_examples]
         with self._progress_bar(total=len(task_examples), desc="Scoring") as progress_bar:

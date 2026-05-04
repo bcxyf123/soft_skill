@@ -1,5 +1,4 @@
 import importlib.util
-import types
 from pathlib import Path
 
 
@@ -64,6 +63,44 @@ def test_resolve_checkpoint_reads_prompt_pool_manifest_prompt_ids(tmp_path):
     assert resolved["base_model_path"] == "/models/explicit"
     assert resolved["prompt_pool_checkpoint_path"] == str(checkpoint_dir)
     assert resolved["prompt_ids"] == ["pool_001", "pool_002"]
+    assert resolved["ckpt"] == str(checkpoint_dir)
+
+
+def test_resolve_checkpoint_accepts_explicit_prompt_pool_checkpoint(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    checkpoint_dir = tmp_path / "prompt-pool"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "manifest.json").write_text(
+        '{\n'
+        '  "adapter_names": ["pool_001", "pool_002"],\n'
+        '  "base_model_name_or_path": "/models/base"\n'
+        '}\n'
+    )
+
+    resolved = eval_math500_passk._resolve_checkpoint(
+        base_model_path="/models/base",
+        prompt_pool_checkpoint=checkpoint_dir,
+        prompt_ids=["pool_002"],
+    )
+
+    assert resolved["checkpoint_kind"] == "prompt_pool"
+    assert resolved["base_model_path"] == "/models/base"
+    assert resolved["prompt_pool_checkpoint_path"] == str(checkpoint_dir)
+    assert resolved["prompt_ids"] == ["pool_002"]
+    assert resolved["ckpt"] == str(checkpoint_dir)
+
+
+def test_resolve_checkpoint_accepts_base_model_path_without_ckpt():
+    eval_math500_passk = load_eval_math500_passk_module()
+
+    resolved = eval_math500_passk._resolve_checkpoint(base_model_path="/models/base")
+
+    assert resolved["checkpoint_kind"] == "base"
+    assert resolved["base_model_path"] == "/models/base"
+    assert resolved["prompt_pool_checkpoint_path"] is None
+    assert resolved["prompt_ids"] is None
+    assert resolved["ckpt"] == "/models/base"
 
 
 def test_run_eval_rejects_non_divisible_soft_prompt_rollout_count(tmp_path):
@@ -107,11 +144,7 @@ def test_run_eval_enables_generation_progress_bar_for_base_eval(tmp_path, monkey
             captured["task_examples"] = task_examples
             return {"mode": "base", "example_results": []}
 
-    monkeypatch.setattr(
-        eval_math500_passk,
-        "_load_local_module",
-        lambda filename, module_name: types.SimpleNamespace(SoftPromptPoolEvalRunner=FakeRunner),
-    )
+    monkeypatch.setattr(eval_math500_passk, "SoftPromptPoolEvalRunner", FakeRunner)
 
     args = eval_math500_passk.build_parser().parse_args(
         [
@@ -149,11 +182,7 @@ def test_run_eval_passes_prompt_embedding_device_for_soft_prompt_eval(tmp_path, 
             captured["rollouts_per_prompt"] = rollouts_per_prompt
             return {"mode": "prompt_pool_rollout", "example_results": []}
 
-    monkeypatch.setattr(
-        eval_math500_passk,
-        "_load_local_module",
-        lambda filename, module_name: types.SimpleNamespace(SoftPromptPoolEvalRunner=FakeRunner),
-    )
+    monkeypatch.setattr(eval_math500_passk, "SoftPromptPoolEvalRunner", FakeRunner)
 
     args = eval_math500_passk.build_parser().parse_args(
         [
@@ -186,3 +215,16 @@ def test_run_eval_passes_prompt_embedding_device_for_soft_prompt_eval(tmp_path, 
     assert captured["prompt_ids"] == ["pool_001", "pool_002"]
     assert captured["rollouts_per_prompt"] == 2
     assert result["mode"] == "prompt_pool_rollout"
+
+
+def test_load_cached_summary_requires_summary_and_traces(tmp_path):
+    eval_math500_passk = load_eval_math500_passk_module()
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    (output_dir / "summary.json").write_text('{"accuracy": 1.0}\n')
+
+    assert eval_math500_passk._load_cached_summary(output_dir) is None
+
+    (output_dir / "traces.jsonl").write_text("{}\n")
+
+    assert eval_math500_passk._load_cached_summary(output_dir) == {"accuracy": 1.0}
