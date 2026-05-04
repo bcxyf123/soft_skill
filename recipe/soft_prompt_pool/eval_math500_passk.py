@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 
@@ -226,8 +227,12 @@ def main(argv=None):
             return
 
     task_examples = _load_task_slice(args.split, args.start_index, args.limit)
+    start_time = time.perf_counter()
     result = _run_eval(args, task_examples, resolved_checkpoint)
+    duration_seconds = time.perf_counter() - start_time
     summary = _build_summary(args, resolved_checkpoint, result)
+    summary["duration_seconds"] = duration_seconds
+    summary["seconds_per_example"] = duration_seconds / len(task_examples) if task_examples else 0.0
 
     save_summary_json(output_dir / "summary.json", summary)
     save_example_traces_jsonl(output_dir / "traces.jsonl", result["example_results"])

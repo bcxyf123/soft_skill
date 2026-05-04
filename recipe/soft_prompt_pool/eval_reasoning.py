@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 
@@ -188,9 +189,13 @@ def main(argv=None):
         repetition_penalty=args.repetition_penalty,
         num_rollouts_per_example=args.num_rollouts_per_example,
     )
+    start_time = time.perf_counter()
     result = _dispatch_mode(runner, task_examples, args)
+    duration_seconds = time.perf_counter() - start_time
 
     summary = _build_summary(result, args)
+    summary["duration_seconds"] = duration_seconds
+    summary["seconds_per_example"] = duration_seconds / len(task_examples) if task_examples else 0.0
     traces = _extract_traces(result, args)
 
     save_summary_json(output_dir / "summary.json", summary)

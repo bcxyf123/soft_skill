@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 
@@ -107,13 +108,17 @@ def _load_cached_summary(output_dir, task_name):
 
 
 def _run_task(runner, task_name, task_examples, args, prompt_ids, output_dir):
+    start_time = time.perf_counter()
     result = runner.run_prompt_pool_rollout_eval(
         task_examples,
         prompt_ids=prompt_ids,
         rollouts_per_prompt=args.rollouts_per_prompt,
     )
+    duration_seconds = time.perf_counter() - start_time
     summary = aggregate_results(result["example_results"], mode="single_prompt")
     summary.update(_build_metadata(args, task_name, prompt_ids))
+    summary["duration_seconds"] = duration_seconds
+    summary["seconds_per_example"] = duration_seconds / len(task_examples) if task_examples else 0.0
     save_summary_json(output_dir / task_name / "summary.json", summary)
     save_example_traces_jsonl(output_dir / task_name / "traces.jsonl", result["example_results"])
     return summary

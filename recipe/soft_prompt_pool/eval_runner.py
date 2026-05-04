@@ -5,6 +5,7 @@ import random
 import shutil
 import sys
 import tempfile
+import time
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -556,6 +557,9 @@ class SoftPromptPoolEvalRunner:
             if rollout_results
             else 0.0,
             "is_correct": pass_is_correct,
+            "generation_seconds": sum(result.get("generation_seconds", 0.0) for result in rollout_results),
+            "scoring_seconds": sum(result.get("scoring_seconds", 0.0) for result in rollout_results),
+            "duration_seconds": sum(result.get("duration_seconds", 0.0) for result in rollout_results),
         }
         if mode == "selector":
             aggregated_result["selected_prompt_ids"] = [result.get("selected_prompt") for result in rollout_results]
@@ -569,17 +573,24 @@ class SoftPromptPoolEvalRunner:
         with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
+                generation_start = time.perf_counter()
                 batch_outputs = self._generate_batch(batch_examples, adapter_name=adapter_name)
+                generation_seconds = time.perf_counter() - generation_start
+                generation_seconds_per_example = generation_seconds / len(batch_examples) if batch_examples else 0.0
                 for example, (prompt_text, prediction_text, output_tokens) in zip(batch_examples, batch_outputs):
-                    example_results.append(
-                        self._score_generated_example(
-                            example,
-                            prompt_text=prompt_text,
-                            prediction_text=prediction_text,
-                            output_tokens=output_tokens,
-                            prompt_id=prompt_id,
-                        )
+                    scoring_start = time.perf_counter()
+                    result = self._score_generated_example(
+                        example,
+                        prompt_text=prompt_text,
+                        prediction_text=prediction_text,
+                        output_tokens=output_tokens,
+                        prompt_id=prompt_id,
                     )
+                    scoring_seconds = time.perf_counter() - scoring_start
+                    result["generation_seconds"] = generation_seconds_per_example
+                    result["scoring_seconds"] = scoring_seconds
+                    result["duration_seconds"] = generation_seconds_per_example + scoring_seconds
+                    example_results.append(result)
                 if progress_bar is not None:
                     progress_bar.update(len(batch_examples))
 
@@ -631,15 +642,19 @@ class SoftPromptPoolEvalRunner:
         with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
+                generation_start = time.perf_counter()
                 batch_outputs = self._generate_batch_vllm_rollouts(
                     batch_examples,
                     num_rollouts=self.num_rollouts_per_example,
                 )
+                generation_seconds = time.perf_counter() - generation_start
+                num_batch_rollouts = sum(len(rollout_outputs) for rollout_outputs in batch_outputs)
+                generation_seconds_per_rollout = generation_seconds / num_batch_rollouts if num_batch_rollouts else 0.0
                 for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
                     example_index = start + batch_index
                     for rollout_index, (prompt_text, prediction_text, output_tokens) in enumerate(rollout_outputs):
                         generated_rollouts[example_index].append(
-                            (rollout_index, prompt_text, prediction_text, output_tokens)
+                            (rollout_index, prompt_text, prediction_text, output_tokens, generation_seconds_per_rollout)
                         )
                 if progress_bar is not None:
                     progress_bar.update(len(batch_examples))
@@ -647,14 +662,19 @@ class SoftPromptPoolEvalRunner:
         example_rollouts = [[] for _ in task_examples]
         with self._progress_bar(total=len(task_examples), desc="Scoring") as progress_bar:
             for example_index, (example, rollout_outputs) in enumerate(zip(task_examples, generated_rollouts)):
-                for rollout_index, prompt_text, prediction_text, output_tokens in rollout_outputs:
+                for rollout_index, prompt_text, prediction_text, output_tokens, generation_seconds in rollout_outputs:
+                    scoring_start = time.perf_counter()
                     result = self._score_generated_example(
                         example,
                         prompt_text=prompt_text,
                         prediction_text=prediction_text,
                         output_tokens=output_tokens,
                     )
+                    scoring_seconds = time.perf_counter() - scoring_start
                     result["rollout_index"] = rollout_index
+                    result["generation_seconds"] = generation_seconds
+                    result["scoring_seconds"] = scoring_seconds
+                    result["duration_seconds"] = generation_seconds + scoring_seconds
                     example_rollouts[example_index].append(result)
                 if progress_bar is not None:
                     progress_bar.update(1)
@@ -697,12 +717,16 @@ class SoftPromptPoolEvalRunner:
         with self._progress_bar(total=total_generation_units, desc="Generating") as progress_bar:
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
+                generation_start = time.perf_counter()
                 batch_outputs = self._generate_batch_vllm_rollouts_for_prompts(
                     batch_examples,
                     prompt_ids=prompt_ids,
                     rollouts_per_prompt=rollouts_per_prompt,
                     progress_bar=progress_bar,
                 )
+                generation_seconds = time.perf_counter() - generation_start
+                num_batch_rollouts = sum(len(rollout_outputs) for rollout_outputs in batch_outputs)
+                generation_seconds_per_rollout = generation_seconds / num_batch_rollouts if num_batch_rollouts else 0.0
                 for batch_index, (example, rollout_outputs) in enumerate(zip(batch_examples, batch_outputs)):
                     example_index = start + batch_index
                     prompt_rollout_counts = {}
@@ -710,13 +734,21 @@ class SoftPromptPoolEvalRunner:
                         rollout_index = prompt_rollout_counts.get(prompt_id, 0)
                         prompt_rollout_counts[prompt_id] = rollout_index + 1
                         generated_rollouts[example_index].append(
-                            (rollout_index, prompt_text, prediction_text, output_tokens, prompt_id)
+                            (
+                                rollout_index,
+                                prompt_text,
+                                prediction_text,
+                                output_tokens,
+                                prompt_id,
+                                generation_seconds_per_rollout,
+                            )
                         )
 
         example_rollouts = [[] for _ in task_examples]
         with self._progress_bar(total=len(task_examples), desc="Scoring") as progress_bar:
             for example_index, (example, rollout_outputs) in enumerate(zip(task_examples, generated_rollouts)):
-                for rollout_index, prompt_text, prediction_text, output_tokens, prompt_id in rollout_outputs:
+                for rollout_index, prompt_text, prediction_text, output_tokens, prompt_id, generation_seconds in rollout_outputs:
+                    scoring_start = time.perf_counter()
                     result = self._score_generated_example(
                         example,
                         prompt_text=prompt_text,
@@ -724,7 +756,11 @@ class SoftPromptPoolEvalRunner:
                         output_tokens=output_tokens,
                         prompt_id=prompt_id,
                     )
+                    scoring_seconds = time.perf_counter() - scoring_start
                     result["rollout_index"] = rollout_index
+                    result["generation_seconds"] = generation_seconds
+                    result["scoring_seconds"] = scoring_seconds
+                    result["duration_seconds"] = generation_seconds + scoring_seconds
                     example_rollouts[example_index].append(result)
                 if progress_bar is not None:
                     progress_bar.update(1)
@@ -791,7 +827,10 @@ class SoftPromptPoolEvalRunner:
                 selected_prompt = self._select_prompt_id(example, selector=selector, precomputed=precomputed)
                 grouped_examples.setdefault(selected_prompt, []).append((index, example))
 
-            for selected_prompt, indexed_examples in grouped_examples.items():
+            for selected_prompt in self.prompt_ids:
+                indexed_examples = grouped_examples.get(selected_prompt)
+                if not indexed_examples:
+                    continue
                 prompt_result = self._run_prompt_on_examples(
                     [example for _, example in indexed_examples],
                     selected_prompt,
