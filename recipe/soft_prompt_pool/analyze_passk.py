@@ -7,7 +7,7 @@ DEFAULT_PASS_K_VALUES = [1, 2, 4, 8, 16, 32, 64, 128]
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Compute pass@K from saved rollout traces without regenerating outputs.")
+    parser = argparse.ArgumentParser(description="Compute pass@K and avg@K from saved rollout traces without regenerating outputs.")
     parser.add_argument("--traces_jsonl", required=True)
     parser.add_argument("--summary_json")
     parser.add_argument("--output_json", required=True)
@@ -51,6 +51,27 @@ def _compute_pass_at_k(example_results, pass_k_values):
     return pass_at_k
 
 
+def _compute_avg_at_k(example_results, pass_k_values):
+    avg_at_k = {}
+    num_examples = len(example_results)
+    for k in pass_k_values:
+        if num_examples == 0:
+            avg_at_k[f"avg@{k}"] = 0.0
+            continue
+        example_avgs = []
+        for result in example_results:
+            rollout_results = result.get("rollout_results", [])[:k]
+            if rollout_results:
+                example_avgs.append(
+                    sum(bool(rollout_result.get("is_correct", False)) for rollout_result in rollout_results)
+                    / len(rollout_results)
+                )
+            else:
+                example_avgs.append(0.0)
+        avg_at_k[f"avg@{k}"] = sum(example_avgs) / num_examples
+    return avg_at_k
+
+
 def _build_output(traces_path, summary_path, example_results, pass_k_values):
     output = {
         "traces_jsonl": str(traces_path),
@@ -58,6 +79,7 @@ def _build_output(traces_path, summary_path, example_results, pass_k_values):
         "num_examples": len(example_results),
         "pass_k_values": pass_k_values,
         "pass_k": _compute_pass_at_k(example_results, pass_k_values),
+        "avg_k": _compute_avg_at_k(example_results, pass_k_values),
     }
     if summary_path is not None and Path(summary_path).is_file():
         source_summary = json.loads(Path(summary_path).read_text())

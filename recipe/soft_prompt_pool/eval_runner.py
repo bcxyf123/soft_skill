@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import random
 import sys
@@ -10,6 +11,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import torch
+from safetensors import safe_open
+from safetensors.torch import load_file
 from tqdm.auto import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from trl.trainer.utils import use_adapter
@@ -42,6 +45,7 @@ _pool_utils = _load_local_module("pool_utils.py", "recipe.soft_prompt_pool.pool_
 aggregate_results = _eval_metrics.aggregate_results
 score_example = _eval_metrics.score_example
 load_prompt_pool_for_inference = _pool_utils.load_prompt_pool_for_inference
+read_prompt_pool_manifest = _pool_utils.read_prompt_pool_manifest
 
 
 class SoftPromptPoolEvalRunner:
@@ -65,6 +69,7 @@ class SoftPromptPoolEvalRunner:
         seed=0,
         show_progress=False,
         prompt_embedding_device="cpu",
+        vllm_rollout_chunk_size=None,
     ):
         if stage not in self.SUPPORTED_STAGES:
             raise ValueError(f"Unsupported checkpoint stage: {stage}")
@@ -85,6 +90,7 @@ class SoftPromptPoolEvalRunner:
         self.seed = seed
         self.show_progress = show_progress
         self.prompt_embedding_device = prompt_embedding_device
+        self.vllm_rollout_chunk_size = vllm_rollout_chunk_size
 
         self.prompt_ids = []
         self.model = None
@@ -96,6 +102,8 @@ class SoftPromptPoolEvalRunner:
         if prompt_embedding_device == "auto":
             prompt_embedding_device = "cuda" if torch.cuda.is_available() else "cpu"
         self.embedding_device = torch.device(prompt_embedding_device)
+        self.prompt_embedding_table = None
+        self.prompt_embedding_by_adapter = None
         self._random = random.Random(self.seed)
 
     def _progress(self, iterable, *, total=None, desc=None):
@@ -180,13 +188,58 @@ class SoftPromptPoolEvalRunner:
 
         self.vllm_model, self.vllm_sampling_params_cls = self._load_vllm_runtime()
 
+    def _load_base_embedding_weight(self):
+        model_dir = Path(self.base_model_path)
+        weight_names = [
+            "model.embed_tokens.weight",
+            "transformer.wte.weight",
+            "gpt_neox.embed_in.weight",
+            "embeddings.word_embeddings.weight",
+        ]
+        index_path = model_dir / "model.safetensors.index.json"
+        if index_path.is_file():
+            weight_map = json.loads(index_path.read_text())["weight_map"]
+            for weight_name in weight_names:
+                if weight_name in weight_map:
+                    shard_path = model_dir / weight_map[weight_name]
+                    with safe_open(shard_path, framework="pt", device="cpu") as shard:
+                        return shard.get_tensor(weight_name)
+
+        for shard_path in sorted(model_dir.glob("*.safetensors")):
+            with safe_open(shard_path, framework="pt", device="cpu") as shard:
+                shard_keys = set(shard.keys())
+                for weight_name in weight_names:
+                    if weight_name in shard_keys:
+                        return shard.get_tensor(weight_name)
+
+        raise ValueError(f"Could not find a supported embedding weight in {model_dir}.")
+
+    def _ensure_prompt_embed_runtime_loaded(self):
+        if self.prompt_embedding_table is not None and self.prompt_embedding_by_adapter is not None:
+            return
+        if self.prompt_pool_checkpoint_path is None:
+            raise ValueError("Prompt embedding runtime requires a prompt pool checkpoint.")
+
+        self._ensure_runtime_loaded()
+        self.pool_manifest = read_prompt_pool_manifest(self.prompt_pool_checkpoint_path)
+        self.prompt_ids = list(self.pool_manifest["adapter_names"])
+        self.prompt_embedding_table = self._load_base_embedding_weight().to(self.embedding_device)
+        self.prompt_embedding_by_adapter = {}
+        checkpoint_dir = Path(self.prompt_pool_checkpoint_path)
+        for adapter_name in self.prompt_ids:
+            adapter_state = load_file(str(checkpoint_dir / adapter_name / "adapter_model.safetensors"))
+            self.prompt_embedding_by_adapter[adapter_name] = adapter_state["prompt_embeddings"].to(
+                device=self.embedding_device,
+                dtype=self.prompt_embedding_table.dtype,
+            )
+
     def _require_runtime_for_prompt_eval(self):
         if not self._uses_real_prompt_runner():
             return
 
         self._ensure_runtime_loaded()
         if self.backend == "vllm":
-            self._ensure_hf_runtime_loaded()
+            self._ensure_prompt_embed_runtime_loaded()
             self._ensure_vllm_runtime_loaded()
 
     def _require_runtime_for_selector_eval(self):
@@ -195,7 +248,7 @@ class SoftPromptPoolEvalRunner:
 
         self._ensure_runtime_loaded()
         if self.backend == "vllm":
-            self._ensure_hf_runtime_loaded()
+            self._ensure_prompt_embed_runtime_loaded()
             self._ensure_vllm_runtime_loaded()
 
     def _infer_task_name(self, example):
@@ -283,11 +336,14 @@ class SoftPromptPoolEvalRunner:
         inputs.pop("token_type_ids", None)
         attention_mask = inputs["attention_mask"]
         input_ids = inputs["input_ids"].to(self.embedding_device)
-        embedding_layer = self.model.get_input_embeddings()
-
-        with torch.no_grad(), self._adapter_context(adapter_name):
-            token_embeddings = embedding_layer(input_ids)
-            prompt_embeddings = self.model.get_prompt(batch_size=len(examples)).to(token_embeddings.dtype)
+        if self.prompt_embedding_table is not None:
+            token_embeddings = self.prompt_embedding_table[input_ids]
+            prompt_embeddings = self.prompt_embedding_by_adapter[adapter_name].expand(len(examples), -1, -1)
+        else:
+            embedding_layer = self.model.get_input_embeddings()
+            with torch.no_grad(), self._adapter_context(adapter_name):
+                token_embeddings = embedding_layer(input_ids)
+                prompt_embeddings = self.model.get_prompt(batch_size=len(examples)).to(token_embeddings.dtype)
 
         prompt_embed_batches = []
         for row_index in range(len(examples)):
@@ -306,18 +362,23 @@ class SoftPromptPoolEvalRunner:
         inputs.pop("token_type_ids", None)
         attention_mask = inputs["attention_mask"]
         input_ids = inputs["input_ids"].to(self.embedding_device)
-        embedding_layer = self.model.get_input_embeddings()
-
-        with torch.no_grad():
-            token_embeddings = embedding_layer(input_ids)
+        if self.prompt_embedding_table is not None:
+            token_embeddings = self.prompt_embedding_table[input_ids]
+        else:
+            embedding_layer = self.model.get_input_embeddings()
+            with torch.no_grad():
+                token_embeddings = embedding_layer(input_ids)
 
         prompt_text_batches = []
         prompt_embed_batches = []
         prompt_example_indices = []
         prompt_adapter_names = []
         for adapter_name in adapter_names:
-            with torch.no_grad(), self._adapter_context(adapter_name):
-                prompt_embeddings = self.model.get_prompt(batch_size=len(examples)).to(token_embeddings.dtype)
+            if self.prompt_embedding_by_adapter is not None:
+                prompt_embeddings = self.prompt_embedding_by_adapter[adapter_name].expand(len(examples), -1, -1)
+            else:
+                with torch.no_grad(), self._adapter_context(adapter_name):
+                    prompt_embeddings = self.model.get_prompt(batch_size=len(examples)).to(token_embeddings.dtype)
 
             for row_index, prompt_text in enumerate(prompt_texts):
                 token_count = int(attention_mask[row_index].sum().item())
@@ -391,28 +452,39 @@ class SoftPromptPoolEvalRunner:
 
     def _generate_batch_vllm_rollouts_for_prompts(self, examples, prompt_ids, rollouts_per_prompt):
         self._ensure_runtime_loaded()
-        self._ensure_hf_runtime_loaded()
+        self._ensure_prompt_embed_runtime_loaded()
         self._ensure_vllm_runtime_loaded()
-        sampling_params = self._build_vllm_sampling_params(n=rollouts_per_prompt)
         prompt_texts, prompt_embeds, prompt_example_indices, prompt_adapter_names = (
             self._build_vllm_prompt_embeds_for_adapters(examples, prompt_ids)
         )
-        outputs = self.vllm_model.generate(prompt_embeds, sampling_params=sampling_params, use_tqdm=False)
+
+        rollout_chunk_size = self.vllm_rollout_chunk_size or rollouts_per_prompt
+        rollout_chunk_size = min(rollout_chunk_size, rollouts_per_prompt)
+        chunk_outputs = []
+        generated_rollouts = 0
+        while generated_rollouts < rollouts_per_prompt:
+            current_chunk_size = min(rollout_chunk_size, rollouts_per_prompt - generated_rollouts)
+            sampling_params = self._build_vllm_sampling_params(n=current_chunk_size)
+            chunk_outputs.append(
+                self.vllm_model.generate(prompt_embeds, sampling_params=sampling_params, use_tqdm=False)
+            )
+            generated_rollouts += current_chunk_size
 
         batch_outputs = [[] for _ in examples]
-        for prompt_text, example_index, prompt_id, output in zip(
+        for prompt_text_index, (prompt_text, example_index, prompt_id) in enumerate(zip(
             prompt_texts,
             prompt_example_indices,
             prompt_adapter_names,
-            outputs,
-        ):
+        )):
             rollout_outputs = []
-            for generated_output in output.outputs:
-                rollout_outputs.append(
-                    (prompt_text, generated_output.text.strip(), len(generated_output.token_ids), prompt_id)
-                )
+            for outputs in chunk_outputs:
+                output = outputs[prompt_text_index]
+                for generated_output in output.outputs:
+                    rollout_outputs.append(
+                        (prompt_text, generated_output.text.strip(), len(generated_output.token_ids), prompt_id)
+                    )
             if self.temperature == 0 and rollout_outputs:
-                rollout_outputs = rollout_outputs * rollouts_per_prompt
+                rollout_outputs = rollout_outputs[:1] * rollouts_per_prompt
             batch_outputs[example_index].extend(rollout_outputs)
         return batch_outputs
 
@@ -524,6 +596,12 @@ class SoftPromptPoolEvalRunner:
         generated_rollouts = [[] for _ in task_examples]
         batch_starts = range(0, len(task_examples), self.batch_size)
         with self._progress_bar(total=len(task_examples), desc="Generating") as progress_bar:
+            if progress_bar is not None:
+                progress_bar.set_postfix_str("initializing vLLM")
+            self._ensure_runtime_loaded()
+            self._ensure_vllm_runtime_loaded()
+            if progress_bar is not None:
+                progress_bar.set_postfix_str("generating")
             for start in batch_starts:
                 batch_examples = task_examples[start : start + self.batch_size]
                 batch_outputs = self._generate_batch_vllm_rollouts(
@@ -538,6 +616,8 @@ class SoftPromptPoolEvalRunner:
                         )
                 if progress_bar is not None:
                     progress_bar.update(len(batch_examples))
+            if progress_bar is not None:
+                progress_bar.set_postfix_str("")
 
         example_rollouts = [[] for _ in task_examples]
         with self._progress_bar(total=len(task_examples), desc="Scoring") as progress_bar:

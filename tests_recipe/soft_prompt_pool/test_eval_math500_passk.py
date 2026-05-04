@@ -131,7 +131,7 @@ def test_run_eval_enables_generation_progress_bar_for_base_eval(tmp_path, monkey
     result = eval_math500_passk._run_eval(args, task_examples=[{"example_id": "x"}], resolved_checkpoint=resolved)
 
     assert captured["kwargs"]["show_progress"] is True
-    assert captured["kwargs"]["prompt_embedding_device"] == "auto"
+    assert captured["kwargs"]["prompt_embedding_device"] == "cpu"
     assert result["mode"] == "base"
 
 
@@ -167,6 +167,8 @@ def test_run_eval_passes_prompt_embedding_device_for_soft_prompt_eval(tmp_path, 
             "4",
             "--prompt_embedding_device",
             "cuda",
+            "--vllm_rollout_chunk_size",
+            "8",
         ]
     )
     resolved = {
@@ -179,6 +181,7 @@ def test_run_eval_passes_prompt_embedding_device_for_soft_prompt_eval(tmp_path, 
     result = eval_math500_passk._run_eval(args, task_examples=[{"example_id": "x"}], resolved_checkpoint=resolved)
 
     assert captured["kwargs"]["prompt_embedding_device"] == "cuda"
+    assert captured["kwargs"]["vllm_rollout_chunk_size"] == 8
     assert captured["kwargs"]["show_progress"] is True
     assert captured["prompt_ids"] == ["pool_001", "pool_002"]
     assert captured["rollouts_per_prompt"] == 2

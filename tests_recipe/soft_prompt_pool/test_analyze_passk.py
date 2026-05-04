@@ -46,3 +46,48 @@ def test_compute_pass_at_k_uses_saved_rollout_order():
         "pass@2": 0.5,
         "pass@3": 1.0,
     }
+
+
+def test_compute_avg_at_k_uses_first_k_rollouts():
+    analyze_passk = load_analyze_passk_module()
+
+    example_results = [
+        {
+            "example_id": "math500-test-0",
+            "rollout_results": [
+                {"is_correct": False},
+                {"is_correct": True},
+                {"is_correct": True},
+            ],
+        },
+        {
+            "example_id": "math500-test-1",
+            "rollout_results": [
+                {"is_correct": True},
+                {"is_correct": False},
+                {"is_correct": False},
+            ],
+        },
+    ]
+
+    avg_at_k = analyze_passk._compute_avg_at_k(example_results, [1, 2, 3])
+
+    assert avg_at_k == {
+        "avg@1": 0.5,
+        "avg@2": 0.5,
+        "avg@3": 0.5,
+    }
+
+
+def test_compute_avg_at_k_handles_short_or_missing_rollouts():
+    analyze_passk = load_analyze_passk_module()
+
+    example_results = [
+        {"example_id": "math500-test-0", "rollout_results": [{"is_correct": True}]},
+        {"example_id": "math500-test-1", "rollout_results": []},
+        {"example_id": "math500-test-2"},
+    ]
+
+    avg_at_k = analyze_passk._compute_avg_at_k(example_results, [2])
+
+    assert avg_at_k == {"avg@2": 1 / 3}
