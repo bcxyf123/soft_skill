@@ -4,6 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trl"
+version = "1.0.0.dev0"
 description = "Train transformer language models with reinforcement learning."
 authors = [
     { name = "Leandro von Werra", email = "leandro.vonwerra@gmail.com" }
@@ -34,8 +35,6 @@ dependencies = [
     "packaging>20.0",
     "transformers>=4.56.2",
 ]
-dynamic = ["version"]
-
 [project.urls]
 Homepage = "https://github.com/huggingface/trl"
 
@@ -136,9 +135,6 @@ dev = [
 
 [tool.setuptools]
 package-dir = {"trl" = "trl"}
-
-[tool.setuptools.dynamic]
-version = { file = "VERSION" }
 
 [tool.coverage.run]
 branch = true
