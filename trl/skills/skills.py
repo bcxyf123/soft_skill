@@ -92,7 +92,7 @@ def resolve_target_path(target: str | Path, scope: str = "project") -> Path:
 
         # Resolve agent name with scope
         path = resolve_target_path("claude", "global")
-        print(path)  # /home/user/.claude/skills
+        print(path)  # ~/.claude/skills
 
         # Resolve custom path
         path = resolve_target_path("/custom/skills")

@@ -1,20 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="${REPO:-/root/autodl-tmp/soft_skill}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$REPO"
 
-source /root/miniconda3/etc/profile.d/conda.sh
+source "${CONDA_BASE:-$HOME/miniconda3}/etc/profile.d/conda.sh"
 conda activate "${CONDA_ENV:-lighteval-vllm-cu128}"
 
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-/tmp/${USER}/triton-cache}"
-export LD_LIBRARY_PATH="/root/miniconda3/lib:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="${CONDA_PREFIX:+$CONDA_PREFIX/lib:}${LD_LIBRARY_PATH:-}"
 mkdir -p "$TRITON_CACHE_DIR"
 
-MODEL_NAME_OR_PATH="${MODEL_NAME_OR_PATH:-/root/autodl-tmp/models/Qwen2.5-1.5B-Instruct/}"
+MODEL_NAME_OR_PATH="${MODEL_NAME_OR_PATH:?Set MODEL_NAME_OR_PATH to a local model directory}"
 TOKENIZER_NAME_OR_PATH="${TOKENIZER_NAME_OR_PATH:-$MODEL_NAME_OR_PATH}"
 Q_PHI_MODEL_NAME_OR_PATH="${Q_PHI_MODEL_NAME_OR_PATH:-$MODEL_NAME_OR_PATH}"
 Q_PHI_TOKENIZER_NAME_OR_PATH="${Q_PHI_TOKENIZER_NAME_OR_PATH:-${Q_PHI_MODEL_NAME_OR_PATH:-$TOKENIZER_NAME_OR_PATH}}"

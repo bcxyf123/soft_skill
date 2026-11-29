@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="${REPO:-/root/autodl-tmp/soft_skill}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$REPO"
 
 CONDA_ENV="${CONDA_ENV:-lighteval-vllm-cu128}"
-source /root/miniconda3/etc/profile.d/conda.sh
+source "${CONDA_BASE:-$HOME/miniconda3}/etc/profile.d/conda.sh"
 conda activate "$CONDA_ENV"
 
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"

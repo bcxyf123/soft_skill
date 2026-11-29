@@ -166,3 +166,8 @@ tmp.md
 
 /ckpts/
 /figures/
+
+# Local training and evaluation artifacts
+/outputs/
+/eval_outputs/
+/results/

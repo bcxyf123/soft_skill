@@ -2,8 +2,8 @@
 model_name: "Qwen/Qwen2.5-1.5B-Instruct"
 
 # Data
-dataset_path: "/home/ubuntu/Gym/resources_servers/workplace_assistant/data/train.jsonl"
-eval_dataset_path: "/home/ubuntu/Gym/resources_servers/workplace_assistant/data/validation.jsonl"
+dataset_path: "<PATH_TO_GYM_DATA>/train.jsonl"
+eval_dataset_path: "<PATH_TO_GYM_DATA>/validation.jsonl"
 
 # Logging
 output_dir: "outputs/nemo_gym"

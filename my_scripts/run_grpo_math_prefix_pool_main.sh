@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="${REPO:-/root/autodl-tmp/soft_skill}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$REPO"
 
 CONDA_ENV="${CONDA_ENV:-lighteval-vllm-cu128}"
-source /root/miniconda3/etc/profile.d/conda.sh
+source "${CONDA_BASE:-$HOME/miniconda3}/etc/profile.d/conda.sh"
 conda activate "$CONDA_ENV"
 
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
@@ -14,7 +14,7 @@ export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:T
 export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-/tmp/${USER}/triton-cache}"
 mkdir -p "$TRITON_CACHE_DIR"
 
-MODEL_NAME_OR_PATH="${MODEL_NAME_OR_PATH:-/root/autodl-tmp/models/Qwen3-4B-Base/}"
+MODEL_NAME_OR_PATH="${MODEL_NAME_OR_PATH:?Set MODEL_NAME_OR_PATH to a local model directory}"
 TOKENIZER_NAME_OR_PATH="${TOKENIZER_NAME_OR_PATH:-$MODEL_NAME_OR_PATH}"
 DATASET_NAME="${DATASET_NAME:-DigitalLearningGmbH/MATH-lighteval}"
 DATASET_SPLIT="${DATASET_SPLIT:-train}"
